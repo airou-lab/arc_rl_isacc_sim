@@ -13,6 +13,8 @@ try:
         in_c1_turn,
         in_c2_turn,
         in_c4_turn,
+        in_junction_18_box,
+        in_junction_55_box,
         in_multi_branch_intersection,
     )
 except ImportError:
@@ -22,8 +24,28 @@ except ImportError:
         in_c1_turn,
         in_c2_turn,
         in_c4_turn,
+        in_junction_18_box,
+        in_junction_55_box,
         in_multi_branch_intersection,
     )
+
+
+def _parse_allowed_tokens_env() -> list[float]:
+    raw = os.environ.get("ARCPRO_ALLOWED_TOKENS", "").strip()
+    if not raw:
+        return [-1.0, 0.0, 1.0]
+    parsed: list[float] = []
+    for tok in raw.split(","):
+        tok = tok.strip()
+        if not tok:
+            continue
+        try:
+            v = float(tok)
+            if v in (-1.0, 0.0, 1.0):
+                parsed.append(v)
+        except ValueError:
+            continue
+    return parsed if parsed else [-1.0, 0.0, 1.0]
 
 
 class RoadManager:
@@ -48,20 +70,39 @@ class RoadManager:
         self.turn_tokens = torch.zeros((num_envs, num_agents), device=self.device)
         self.go_signals = torch.ones((num_envs, num_agents), device=self.device)
 
-        # Multi-branch & turn-token randomization state (Gate 3)
+        # Multi-branch & turn-token randomization state (Gate 3 + Phase 01b 3-Loop Graph)
         self.randomize_turn_tokens: bool = os.environ.get(
             "ARCPRO_RANDOMIZE_TURN_TOKENS", "0"
         ).strip() in ("1", "true", "True")
         self.multi_branch_enabled: bool = self.randomize_turn_tokens or (
             os.environ.get("ARCPRO_MULTI_BRANCH", "0").strip() in ("1", "true", "True")
         )
+        graph_env = os.environ.get("ARCPRO_THREE_LOOP_GRAPH", "").strip()
+        if graph_env in ("0", "false", "False"):
+            self.graph_mode: bool = False
+        elif graph_env in ("1", "true", "True"):
+            self.graph_mode = True
+            self.multi_branch_enabled = True
+        else:
+            # Auto-enable full 3-loop graph when live ARCPRO_RANDOMIZE_TURN_TOKENS=1 is set
+            self.graph_mode = bool(self.randomize_turn_tokens)
+
         self.allowed_tokens = torch.tensor(
-            [-1.0, 0.0, 1.0], device=self.device, dtype=torch.float32
+            _parse_allowed_tokens_env(), device=self.device, dtype=torch.float32
         )
         self.mission_tokens = torch.full(
             (num_envs, num_agents), -1.0, device=self.device, dtype=torch.float32
         )
         self.active_branch_ids = torch.zeros(
+            num_envs, device=self.device, dtype=torch.long
+        )
+        self.current_edge_ids = torch.zeros(
+            num_envs, device=self.device, dtype=torch.long
+        )
+        self.active_route_ids = torch.zeros(
+            num_envs, device=self.device, dtype=torch.long
+        )
+        self.junction_completions = torch.zeros(
             num_envs, device=self.device, dtype=torch.long
         )
         self.fsm_state = torch.zeros(
@@ -166,6 +207,8 @@ class RoadManager:
         """Enable or disable multi-branch turn-token randomization and configure curriculum token pool."""
         self.randomize_turn_tokens = bool(enabled)
         self.multi_branch_enabled = bool(enabled)
+        if not enabled:
+            self.graph_mode = False
         if allowed_tokens is not None:
             if isinstance(allowed_tokens, torch.Tensor):
                 self.allowed_tokens = allowed_tokens.to(
@@ -181,11 +224,95 @@ class RoadManager:
         else:
             self.mission_tokens[:] = -1.0
             self.active_branch_ids[:] = 0
+            self.current_edge_ids[:] = 0
+            self.active_route_ids[:] = 0
+            self.junction_completions[:] = 0
             self.fsm_state[:] = self.CRUISING
             self._branch_latched[:] = False
             self._in_inter_prev[:] = False
             self.exit_correct[:] = 0.0
             self.just_exited[:] = False
+
+    def set_graph_mode(
+        self,
+        enabled: bool = True,
+        allowed_tokens: list[float] | torch.Tensor | None = None,
+    ) -> None:
+        """Enable or disable full 3-loop continuous directed graph routing across J55 & J18."""
+        self.graph_mode = bool(enabled)
+        self.set_randomization(enabled=enabled, allowed_tokens=allowed_tokens)
+        if enabled:
+            self.active_route_ids = self.current_edge_ids * 3 + self.active_branch_ids
+
+    def is_graph_mode_active(self) -> bool:
+        """Return True if full 3-loop continuous directed road graph routing is enabled."""
+        env_raw = os.environ.get("ARCPRO_THREE_LOOP_GRAPH", "").strip()
+        if env_raw in ("0", "false", "False"):
+            return False
+        if env_raw in ("1", "true", "True"):
+            return True
+        return bool(self.graph_mode)
+
+    def get_active_route_ids(self) -> torch.Tensor:
+        """Return per-environment active 3-loop route IDs (0..23: edge*3 + branch) of shape (num_envs,)."""
+        return self.active_route_ids
+
+    def get_current_edge_ids(self) -> torch.Tensor:
+        """Return per-environment current directed road edge IDs (0..7) of shape (num_envs,)."""
+        return self.current_edge_ids
+
+    def set_route_state(
+        self,
+        edge_ids: torch.Tensor | int,
+        mission_tokens: torch.Tensor | float | int,
+        env_ids: torch.Tensor | None = None,
+    ) -> None:
+        """Deterministically assign directed road edge IDs (0..7) and turn tokens {-1, 0, +1} in graph mode."""
+        self.graph_mode = True
+        self.multi_branch_enabled = True
+        if not isinstance(edge_ids, torch.Tensor):
+            e_t = torch.full(
+                (self.num_envs,), int(edge_ids), device=self.device, dtype=torch.long
+            )
+        else:
+            e_t = edge_ids.to(device=self.device, dtype=torch.long).view(-1)
+            if e_t.shape[0] == 1 and self.num_envs > 1:
+                e_t = e_t.expand(self.num_envs)
+        e_t = torch.clamp(e_t, min=0, max=7)
+
+        if not isinstance(mission_tokens, torch.Tensor):
+            m_t = torch.full(
+                (self.num_envs, self.num_agents),
+                float(mission_tokens),
+                device=self.device,
+                dtype=torch.float32,
+            )
+        else:
+            m_t = mission_tokens.to(device=self.device, dtype=torch.float32)
+            if m_t.ndim == 0:
+                m_t = m_t.view(1, 1).expand(self.num_envs, self.num_agents)
+            elif m_t.ndim == 1:
+                m_t = m_t.unsqueeze(1).expand(-1, self.num_agents)
+
+        b_t = self._tokens_to_branch_ids(m_t[:, 0])
+        if env_ids is None:
+            self.current_edge_ids = e_t.clone()
+            self.mission_tokens = m_t.clone()
+            self.active_branch_ids = b_t.clone()
+            self.active_route_ids = (self.current_edge_ids * 3 + self.active_branch_ids).clone()
+        else:
+            self.current_edge_ids[env_ids] = (
+                e_t[env_ids] if e_t.shape[0] == self.num_envs else e_t
+            )
+            self.mission_tokens[env_ids] = (
+                m_t[env_ids] if m_t.shape[0] == self.num_envs else m_t
+            )
+            self.active_branch_ids[env_ids] = self._tokens_to_branch_ids(
+                self.mission_tokens[env_ids, 0]
+            )
+            self.active_route_ids[env_ids] = (
+                self.current_edge_ids[env_ids] * 3 + self.active_branch_ids[env_ids]
+            )
 
     def set_mission_tokens(
         self,
@@ -217,6 +344,8 @@ class RoadManager:
                     self.mission_tokens[:, 0]
                 )
                 self._branch_latched[:] = True
+                if self.graph_mode:
+                    self.active_route_ids = self.current_edge_ids * 3 + self.active_branch_ids
         else:
             if t_tensor.shape[0] == self.num_envs:
                 self.mission_tokens[env_ids] = t_tensor[env_ids]
@@ -227,6 +356,11 @@ class RoadManager:
                     self.mission_tokens[env_ids, 0]
                 )
                 self._branch_latched[env_ids] = True
+                if self.graph_mode:
+                    self.active_route_ids[env_ids] = (
+                        self.current_edge_ids[env_ids] * 3
+                        + self.active_branch_ids[env_ids]
+                    )
 
     def is_multi_branch_active(self) -> bool:
         """Return True if multi-branch intersection routing or turn-token randomization is enabled."""
@@ -238,8 +372,17 @@ class RoadManager:
             "1",
             "true",
             "True",
+        ) or os.environ.get("ARCPRO_THREE_LOOP_GRAPH", "0").strip() in (
+            "1",
+            "true",
+            "True",
         )
-        return bool(self.multi_branch_enabled or self.randomize_turn_tokens or env_flag)
+        return bool(
+            self.multi_branch_enabled
+            or self.randomize_turn_tokens
+            or self.graph_mode
+            or env_flag
+        )
 
     def get_active_branch_ids(self) -> torch.Tensor:
         """Return per-environment active branch IDs (0=Left, 1=Straight, 2=Right) of shape (num_envs,)."""
@@ -290,14 +433,25 @@ class RoadManager:
             self.active_branch_ids = torch.where(
                 mask_bool, new_b, self.active_branch_ids
             )
+            new_r = self.current_edge_ids * 3 + self.active_branch_ids
+            self.active_route_ids = torch.where(mask_bool, new_r, self.active_route_ids)
         else:
             self.active_branch_ids = torch.where(
                 mask_bool,
                 torch.zeros_like(self.active_branch_ids),
                 self.active_branch_ids,
             )
+            self.active_route_ids = torch.where(
+                mask_bool,
+                torch.zeros_like(self.active_route_ids),
+                self.active_route_ids,
+            )
 
-    def reset(self, env_ids: torch.Tensor | None = None) -> None:
+    def reset(
+        self,
+        env_ids: torch.Tensor | None = None,
+        spawn_edge_ids: torch.Tensor | None = None,
+    ) -> None:
         """Reset per-environment intersection FSM state and re-sample mission tokens on episode reset."""
         if env_ids is None:
             mask = torch.ones(self.num_envs, dtype=torch.bool, device=self.device)
@@ -320,10 +474,114 @@ class RoadManager:
         self._branch_latched = torch.where(
             mask, torch.zeros_like(self._branch_latched), self._branch_latched
         )
+        self.junction_completions = torch.where(
+            mask, torch.zeros_like(self.junction_completions), self.junction_completions
+        )
+        if spawn_edge_ids is not None:
+            se = torch.clamp(
+                spawn_edge_ids.to(device=self.device, dtype=torch.long).view(-1),
+                min=0,
+                max=7,
+            )
+            if env_ids is None:
+                self.current_edge_ids = (
+                    se.expand(self.num_envs).clone() if se.shape[0] == 1 else se.clone()
+                )
+            else:
+                self.current_edge_ids[env_ids] = (
+                    se[env_ids] if se.shape[0] == self.num_envs else se
+                )
+        else:
+            self.current_edge_ids = torch.where(
+                mask, torch.zeros_like(self.current_edge_ids), self.current_edge_ids
+            )
         self.randomize_missions(mask)
 
+    def _update_graph_mode(self, local_pos: torch.Tensor) -> None:
+        """Continuous 3-Loop Graph FSM across J55 & J18 (8 directed edges, 24 C1 routes)."""
+        try:
+            from mdp.track_manager import get_track_manager
+        except ImportError:
+            from arcproLab.mdp.track_manager import get_track_manager
+
+        tm = get_track_manager(device=self.device)
+        graph = tm.ensure_graph_loaded()
+
+        x = local_pos[:, 0]
+        y = local_pos[:, 1]
+        handoff_mask = torch.zeros(self.num_envs, dtype=torch.bool, device=self.device)
+        wp_idx = tm.last_indices
+        tm_routes = tm.last_route_ids
+
+        # 1. Detect clean intersection exit & advance to outgoing directed edge
+        if (
+            wp_idx is not None
+            and wp_idx.shape[0] == self.num_envs
+            and tm_routes is not None
+            and tm_routes.shape[0] == self.num_envs
+        ):
+            aligned = tm_routes == self.active_route_ids
+            handoff_thresh = graph.route_handoff_idx[self.active_route_ids]
+            handoff_mask = aligned & (wp_idx >= handoff_thresh)
+
+        if handoff_mask.any():
+            next_edges = graph.route_next_edge[self.active_route_ids]
+            self.current_edge_ids = torch.where(
+                handoff_mask, next_edges, self.current_edge_ids
+            )
+            self.junction_completions = self.junction_completions + handoff_mask.long()
+            self.just_exited = handoff_mask
+            self.exit_correct = torch.where(
+                handoff_mask,
+                torch.ones_like(self.exit_correct),
+                torch.zeros_like(self.exit_correct),
+            )
+            # Sample fresh turn_token for the NEXT intersection along the newly entered edge
+            self.randomize_missions(handoff_mask)
+            self.fsm_state = torch.where(
+                handoff_mask,
+                torch.full_like(self.fsm_state, self.CRUISING),
+                self.fsm_state,
+            )
+        else:
+            self.just_exited[:] = False
+            self.exit_correct[:] = 0.0
+
+        # 2. Emit turn_token ONLY in the destination intersection's tight pre-turn + traversal window
+        # (Never fire 2m early inside a straight double-yellow chute or while exiting the origin junction!)
+        in_jct_box = in_junction_55_box(x, y) | in_junction_18_box(x, y)
+        if (
+            wp_idx is not None
+            and wp_idx.shape[0] == self.num_envs
+            and tm_routes is not None
+            and tm_routes.shape[0] == self.num_envs
+        ):
+            aligned_now = (tm_routes == self.active_route_ids) & (~handoff_mask)
+            edge_end = graph.route_edge_end_idx[self.active_route_ids]
+            conn_end = graph.route_connector_end_idx[self.active_route_ids]
+            # Tight pre-turn corridor: 0.46m (~45 WPs) before edge_end (~0.46m Right / ~0.76m Left pre-arc lead)
+            # through 0.15m past connector exit, preventing premature double-yellow chute turn-in (Issue 119).
+            near_dest_jct = aligned_now & (wp_idx >= (edge_end - 45)) & (wp_idx <= (conn_end + 15))
+            fallback_box = (~aligned_now) & (~handoff_mask) & in_jct_box
+            in_inter_cmd = near_dest_jct | fallback_box
+        else:
+            in_inter_cmd = in_jct_box & (~handoff_mask)
+
+        self.fsm_state = torch.where(
+            in_inter_cmd,
+            torch.full_like(self.fsm_state, self.COMMITTED),
+            torch.full_like(self.fsm_state, self.CRUISING),
+        )
+        cmd_expanded = in_inter_cmd.unsqueeze(1).expand(-1, self.num_agents)
+        self.turn_tokens = torch.where(
+            cmd_expanded,
+            self.mission_tokens,
+            torch.zeros_like(self.mission_tokens),
+        )
+        self._in_inter_prev = in_inter_cmd.clone()
+
     def update(self, env):
-        """Update internal navigation state and active branch routing based on track topology zones."""
+        """Update internal navigation state and active branch/route routing based on track topology zones."""
         if not self.initialized:
             self._initialize_gates()
 
@@ -332,7 +590,9 @@ class RoadManager:
             env_origins = env.scene.env_origins
             local_pos = robot.data.root_pos_w[:, :2] - env_origins[:, :2]
 
-            if not self.is_multi_branch_active():
+            if self.is_graph_mode_active():
+                self._update_graph_mode(local_pos)
+            elif not self.is_multi_branch_active():
                 tokens = torch.zeros(
                     (self.num_envs, self.num_agents), device=self.device
                 )

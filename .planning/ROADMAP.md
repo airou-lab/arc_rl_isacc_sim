@@ -1,7 +1,7 @@
 # ARCPro RL Development Roadmap
 
 **ClearSet Project Roadmap**  
-**Last Updated:** 2026-11-20  
+**Last Updated:** 2026-11-22  
 **Active Baseline:** `rollback/clean-baseline` (canonical state tracked in `RESUME HERE.md` and `.cs/cs_turns.db`)
 
 > **Strategic Rule:** Gate each major capability behind hard exit metrics so single-robot vision control, scene rendering (3DGS), generative weather augmentation (Cosmos), and multi-agent coordination (MARL) never compound debugging complexity simultaneously.
@@ -10,16 +10,16 @@
 
 | Phase | Milestone | Focus & Scope | Target Hardware / Stack | Exit Gate |
 | :--- | :--- | :--- | :--- | :--- |
-| **Phase 0** | `M005` | Single-robot RGB lap mastery on USD *(baking in background tmux `training` toward 500k–600k)* | RTX 3060 (12 GB) / Isaac Sim 5.1 | Full 50.72m lap (`>1,840 steps`, zero resets) |
+| **Phase 0** | `M005` | Single-robot RGB lap mastery on USD *(COMPLETE — 33+ consecutive zero-reset laps, `agent_750000.pt` 5-sector verified)* | RTX 3060 (12 GB) / Isaac Sim 5.1 | Full 50.72m lap (`>1,840 steps`, zero resets) |
 | **Phase 1** | `M005.5` | Visual/collision proxy split, light/exposure DR, 1-env Cosmos/HDF5 recorder | RTX 3060 (12 GB) / Isaac Sim 5.1 | Default 48-env PPO unchanged; valid multimodal export |
-| **Phase 2** | `M006`–`M007` | Multi-branch intersection gates *(Phase 01 Gates 1–3 DONE)*, stop-bar FSM (`GoSignalManager`), `RoadManager(N)` & opponent traffic TTC *(ACTIVE)* | RTX 3060 → Multi-GPU/Workstation | Multi-branch turn-token routing + compliant stop-bar dwell + collision-free traffic |
+| **Phase 2** | `M006`–`M007` | Multi-branch intersection gates *(Phase 01 DONE; Phase 01b 3-Loop Graph ACTIVE)*, stop-bar FSM (`GoSignalManager`), `RoadManager(N)` & opponent traffic TTC | RTX 3060 → Multi-GPU/Workstation | Multi-branch turn-token routing + compliant stop-bar dwell + collision-free traffic |
 | **Phase 3** | `M008` | Camera-only Asymmetric MARL (`DirectMARLEnv` + `skrl` MAPPO) | RTX 3060 (small fleet) / >=48 GB GPU | Camera-only multi-car overtaking/yielding |
 | **Phase 4** | `M009` | Real-world NuRec 3DGS `.usdz` track digital twin + RL fine-tuning | >24–48 GB GPU (e.g. RTX PRO 6000) + Isaac Sim 5.1 GA+/6.x | Full single & MARL laps in 3DGS scene |
 | **Phase 5** | `M010` | Offline Cosmos Transfer weather/lighting augmentation + F1Tenth fleet sim-to-real | >=48–96 GB GPU / Cloud NIM | Zero-shot robustness across lighting/glare & real track |
 
 ---
 
-## Milestone M005: 48-Env Fleet Training & Full-Circuit Lap Mastery *(Phase 0 — BACKGROUND BAKE)*
+## Milestone M005: 48-Env Fleet Training & Full-Circuit Lap Mastery *(Phase 0 — COMPLETE)*
 **Objective:** Achieve consistent, collision-free single-robot autonomous laps around the 50.72m simulated track using pure vision (RGB RealSense front-bumper mount, Equivariant ResNet-18 + Spatial Softmax 2D keypoints).
 
 - [x] **Phase 1: RealSense Kinematic Alignment & Physical Steering Unlock**
@@ -28,10 +28,9 @@
 - [x] **Phase 2: Vision Architecture Modernization (Levine et al. 2016 Spatial Softmax + Equivariance)**
   - Implemented `SpatialSoftmax2d` + equivariant frontend $G(I)$ with parity policy head and $L_{\text{sym}}$, decoupled Actor/Critic optimizers, `asinh` odometer compression, and 2-slot ping-pong non-aliased wrapper buffers.
   - Verified with deterministic CPU invariant & architecture suites (`pytest -m cpu`).
-- [/] **Phase 3: Autonomous Fleet Supervision & Baseline Baking to 500k–600k** *(IN PROGRESS)*
-  - **Task 3.1:** 48-camera fleet training running in tmux `training` (resumed from `agent_450000.pt` after solving 48-env track overlap / `DistantLight` mismatch and six root-cause bug loops; see `RESUME HERE.md`).
-  - **Task 3.2:** Dual-audit benchmarking against Golden Oracle (`compare_intersection_oracle.py`) and 5-sector regression suite (`checkpoint_auditor.py`).
-  - **Target Exit Gate:** Full circuit traversal (>1,840 steps / 50.72m lap) at $\bar{v} \ge 0.50\text{ m/s}$ with zero boundary resets.
+- [x] **Phase 3: Autonomous Fleet Supervision & Baseline Baking** *(COMPLETE)*
+  - **Task 3.1:** 48-camera fleet training ran cleanly through Step `959k` with zero resets across all 48 envs since Step `450k` (peak uninterrupted `180,213` steps ≈ `33` consecutive laps/car).
+  - **Task 3.2:** Verified via CPU equivariant forensics (`agent_750000.pt`: `mu_neutral_steer = -0.0006`, curved `turn_token` span `+0.4725`, `mirror_equiv_err = 0.0`) and 5-sector headless Isaac Sim regression gate (`checkpoint_auditor.py`).
 
 ---
 
@@ -54,8 +53,9 @@
   - **Gate 1 (`track_manager.py`):** Pre-materialized 3-branch `(3, 5000, 3)` waypoint & curvature tensor bank (`Left/-1.0`, `Straight/0.0`, `Right/+1.0`) with bit-exact M005 single-loop default (`randomize_turn_tokens=False`).
   - **Gate 2 (`track_topology.py`, `terminations.py`):** Token-gated spatial permeability (`in_branch_permeable_gate`, token-aware `in_off_cliff_east` & `in_wrong_lane_intersection`) without modifying `track_boundaries_1x.npz`.
   - **Gate 3 (`road_manager.py`, `rewards.py`, `events.py`):** Vectorized `RoadManager` mission-token FSM ordered before `TrackManager.compute_errors()`, curvature-sign-symmetric `lateral_error_reward`, and branch-switch re-anchoring in `waypoint_progress_reward`. Verified (`44/44` in `tests/test_multi_branch_gates.py`).
-- [/] **Phase 01b: Stage 1/2/3 Curriculum Turn-Token Activation** *(QUEUED ON M005 500k–600k BAKE)*
-  - Commit Gates 1–3 upon approval, then activate `ARCPRO_RANDOMIZE_TURN_TOKENS=1` / `rm.set_randomization(True)` warm-started from the 500k+ M005 baseline.
+- [/] **Phase 01b: Full 3-Loop Continuous Directed Road Graph & Stage 1/2 Curriculum (`Spec: .planning/phases/M006-01B-SPEC.md`)** *(ACTIVE)*
+  - Implemented 8-edge, 24-route continuous directed road graph (`track_graph.py`), O(1) intersection handoffs, tight `0.46 m` pre-turn `turn_token` window, `intersection_exit_bonus`, warm-start `log_std` unfreeze (`-0.5`), and Sentinel multi-branch guards (`61/61` CPU pytest passing).
+  - Stage 1 (`-1.0,0.0`, Left + Straight) warm-started from `agent_750000.pt` in `logs/ppo_skrl_rollback_clean-baseline_m006_3loop/`.
 - [ ] **Phase 02: Stop-Bar FSM & Visual Stop-Line Activation**
   - Connect `arcproLab/mdp/go_signal_manager.py` (3-state `APPROACH` $\to$ `STOP` $\to$ `DEPART` FSM) with `VisualStopLineDetector`.
   - Expose `go_signal` (0.0 / 1.0) into telemetry observation vector slot 1 and action throttle gating.

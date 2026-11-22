@@ -46,6 +46,18 @@ parser.add_argument(
     default=None,
     help="Initial step offset for cumulative step tracking.",
 )
+parser.add_argument(
+    "--reset_log_std",
+    type=float,
+    default=None,
+    help="Optional raw value to reset policy.log_std_parameter after loading weights (defaults to -0.5 when --warm_start_policy is set).",
+)
+parser.add_argument(
+    "--log_suffix",
+    type=str,
+    default="",
+    help="Optional suffix appended to branch log folder (e.g., 'm006_3loop') to isolate multi-branch checkpoints.",
+)
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
 
@@ -164,11 +176,19 @@ def main():
         branch_slug = "main"
 
     log_folder = "ppo_skrl" if branch_slug == "main" else f"ppo_skrl_{branch_slug}"
+    suffix = re.sub(r"[^a-zA-Z0-9_\-]", "_", args_cli.log_suffix.strip())
+    if not suffix and (
+        os.environ.get("ARCPRO_RANDOMIZE_TURN_TOKENS", "0").strip() in ("1", "true", "True")
+        or os.environ.get("ARCPRO_THREE_LOOP_GRAPH", "0").strip() in ("1", "true", "True")
+    ):
+        suffix = "m006_3loop"
+    if suffix:
+        log_folder = f"{log_folder}_{suffix}"
     log_dir = os.path.join("logs", log_folder, datetime.now().strftime("%Y%m%d-%H%M%S"))
     cfg_ppo["experiment"]["directory"] = log_dir
     cfg_ppo["experiment"]["write_interval"] = 100
     cfg_ppo["experiment"]["checkpoint_interval"] = (
-        50000  # Save every 50k timesteps (~2.4 hours)
+        25000  # Save every 25k timesteps (~2.2 hours; halves max OOM loss & accelerates M006 probes)
     )
 
     is_fresh = args_cli.fresh or not args_cli.resume
@@ -209,12 +229,35 @@ def main():
             ckpt["policy"] if isinstance(ckpt, dict) and "policy" in ckpt else ckpt
         )
         missing, unexpected = agent.policy.load_state_dict(policy_sd, strict=False)
+        reset_val = (
+            float(args_cli.reset_log_std)
+            if args_cli.reset_log_std is not None
+            else -0.5
+        )
+        if hasattr(agent.policy, "log_std_parameter"):
+            with torch.no_grad():
+                agent.policy.log_std_parameter.data.fill_(reset_val)
+            eff_std = torch.exp(agent.policy.get_log_std()).detach().cpu().tolist()
+            print(
+                f"[Train] Unfroze policy.log_std_parameter -> {reset_val:.2f} "
+                f"(effective sigma={[round(s, 4) for s in eff_std]})"
+            )
         print(
             f"[Train] Policy warm-start loaded (missing={len(missing)}, unexpected={len(unexpected)})."
         )
     elif not is_fresh and args_cli.resume:
         print(f"Resuming from checkpoint: {args_cli.resume}")
         agent.load(args_cli.resume)
+        if args_cli.reset_log_std is not None and hasattr(
+            agent.policy, "log_std_parameter"
+        ):
+            with torch.no_grad():
+                agent.policy.log_std_parameter.data.fill_(float(args_cli.reset_log_std))
+            eff_std = torch.exp(agent.policy.get_log_std()).detach().cpu().tolist()
+            print(
+                f"[Train] Explicitly reset policy.log_std_parameter -> {float(args_cli.reset_log_std):.2f} "
+                f"(effective sigma={[round(s, 4) for s in eff_std]})"
+            )
         # Ensure configured learning rate overrides serialized optimizer state from old checkpoint
         for opt_name in ("policy_optimizer", "value_optimizer", "optimizer"):
             opt = getattr(agent, opt_name, None)

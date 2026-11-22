@@ -2,11 +2,11 @@
 
 ## Active Execution State
 - **MILESTONE**: M006: Smart Intersection Signals, Multi-Branch Topology & Dynamic Traffic Coordination
-- **Phase**: Phase 01: Multi-Branch Gates 1-3 & Agent Workspace Consolidation (Verified)
-- **Task**: Task 1.5: Context ClearSet Prep — Ready to Monitor 550k+ Bake & Plan Next Phases
-- **Next Todo**: 1) Monitor live 48-env M005 training in tmux 'training' (past Step 542k, agent_500000.pt probed at mu_neutral_steer=-0.0631 / delta_turn_steer=+0.4001; approaching agent_550000.pt) and run 5-sector checkpoint_auditor.py once ready. 2) Review and plan next phases: draft M006 Phase 01b turn-token randomization curriculum spec (Stage 1/2/3 allowed_tokens promotion gates for ARCPRO_RANDOMIZE_TURN_TOKENS=1) and M006-02-SPEC.md (GoSignalManager stop-bar dwell) + review M005.5/M007 sequencing in .planning/ROADMAP.md. 3) Commit & push uncommitted M006 Gates 1-3 + workspace hygiene/contract tests (56/56 CPU pytest passing) once user approves git actions.
-- **Checkpoint Timestamp**: 2026-11-20T06:40:14.925336+00:00Z
-- **Git Commit**: 2a58fd5558aa6a546b7847d2984f98240e94fd3a
+- **Phase**: Phase 01b: 3-Loop Continuous Directed Road Graph & Stage 1 Curriculum
+- **Task**: Task 1b.1: M005 5-Sector Audit Passed (750k 5/5) & Stage 1 Warm-Start Launch
+- **Next Todo**: Monitor Stage 1 (-1.0,0.0) 48-env warm-started training in tmux 'training' (logs/ppo_skrl_rollback_clean-baseline_m006_3loop/, warm-started from agent_750000.pt with log_std=-0.5, 25k checkpoint interval). Watch Rollouts 1-20 for Critic warmup stability, verify multi-junction handoffs and Straight vs Left separation, then promote to Stage 2 (-1.0,0.0,1.0).
+- **Checkpoint Timestamp**: 2026-11-22T17:47:06.623861+00:00Z
+- **Git Commit**: db001d4a0916a2040dfba197fd394143aac602ee
 
 ## Persistent State Data Sources
 - **Turn Actions Database**: `.cs/cs_turns.db`

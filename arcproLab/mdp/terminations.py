@@ -37,6 +37,7 @@ try:
         in_c1_turn,
         in_c2_turn,
         in_c4_turn,
+        in_four_way_junction,
         in_intersection_expert_zone,
         in_multi_branch_intersection,
         in_off_cliff_east,
@@ -61,6 +62,7 @@ except ImportError:
         in_c1_turn,
         in_c2_turn,
         in_c4_turn,
+        in_four_way_junction,
         in_intersection_expert_zone,
         in_multi_branch_intersection,
         in_off_cliff_east,
@@ -95,6 +97,7 @@ def white_line_contact(
     branch_token = state.get("branch_token", turn_token)
     go_signal = state["go_signal"]
     multi_branch_active = bool(env.extras.get("multi_branch_active", False))
+    graph_mode_active = bool(env.extras.get("graph_mode_active", False))
 
     # Ensure all precomputed signals are published in env.extras
     env.extras["lat_err"] = lat_err
@@ -113,13 +116,17 @@ def white_line_contact(
         torch.abs(kappa),
         torch.abs(lookahead_kappa.view_as(kappa)),
     )
-    corner_zone = (
-        in_c1_turn(x, y)
-        | in_c2_turn(x, y)
-        | in_bend_turn(x, y)
-        | in_c4_turn(x, y)
-    )
-    is_corner = (effective_kappa > BOUNDARY_CORNER_KAPPA_THRESH) | corner_zone
+    if graph_mode_active:
+        jct_zone = in_four_way_junction(x, y)
+        is_corner = (effective_kappa > BOUNDARY_CORNER_KAPPA_THRESH) | jct_zone
+    else:
+        corner_zone = (
+            in_c1_turn(x, y)
+            | in_c2_turn(x, y)
+            | in_bend_turn(x, y)
+            | in_c4_turn(x, y)
+        )
+        is_corner = (effective_kappa > BOUNDARY_CORNER_KAPPA_THRESH) | corner_zone
 
     dyn_threshold_w = torch.where(
         is_corner,
@@ -134,16 +141,36 @@ def white_line_contact(
 
     # 2. Gate & Intersection permeability check:
     # Yellow median line is NEVER permeable anywhere on the circuit!
-    # Permeability is granted to the transverse painted white stop bar and active multi-branch white exits.
-    permeable_white_mask = in_branch_permeable_gate(
-        x, y, dist_g, turn_token=branch_token, multi_branch_active=multi_branch_active
-    )
+    # Permeability is granted to transverse painted white stop bars and active 4-way junction crossings.
+    if graph_mode_active:
+        jct_zone = in_four_way_junction(x, y)
+        permeable_white_mask = in_stop_bar(x, y, dist_g) | jct_zone
+        off_cliff_east = torch.zeros_like(is_corner)
+        wrong_lane = torch.zeros_like(is_corner)
+        inter_box = jct_zone
+    else:
+        permeable_white_mask = in_branch_permeable_gate(
+            x, y, dist_g, turn_token=branch_token, multi_branch_active=multi_branch_active
+        )
+        off_cliff_east = in_off_cliff_east(
+            x, y, turn_token=branch_token, multi_branch_active=multi_branch_active
+        )
+        wrong_lane = in_wrong_lane_intersection(
+            x, y, turn_token=branch_token, multi_branch_active=multi_branch_active
+        )
+        inter_box = (
+            in_c2_turn(x, y)
+            | in_intersection_expert_zone(x, y)
+            | (
+                in_multi_branch_intersection(x, y)
+                if multi_branch_active
+                else torch.zeros_like(is_corner)
+            )
+        )
+
     hit_white = (~permeable_white_mask) & (dist_w < dyn_threshold_w)
     hit_yellow = dist_y < dyn_threshold_y
 
-    off_cliff_east = in_off_cliff_east(
-        x, y, turn_token=branch_token, multi_branch_active=multi_branch_active
-    )
     off_road_shoulder = (
         (~is_corner)
         & (~permeable_white_mask)
@@ -153,20 +180,10 @@ def white_line_contact(
 
     # Open intersection envelope: allow up to 0.70m lateral drift where road widens,
     # while strictly enforcing physical boundary contacts (hit_white | hit_yellow).
-    inter_box = (
-        in_c2_turn(x, y)
-        | in_intersection_expert_zone(x, y)
-        | (in_multi_branch_intersection(x, y) if multi_branch_active else torch.zeros_like(is_corner))
-    )
     max_lat_err = torch.where(
         inter_box,
         torch.tensor(MAX_LAT_ERR_INTERSECTION, device=env.device),
         torch.tensor(MAX_LAT_ERR_DEFAULT, device=env.device),
-    )
-
-    # Wrong-way / Oncoming lane termination across intersection exit and North road
-    wrong_lane = in_wrong_lane_intersection(
-        x, y, turn_token=branch_token, multi_branch_active=multi_branch_active
     )
 
     boundary_hit = (

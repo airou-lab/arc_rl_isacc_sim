@@ -8,16 +8,48 @@ if [ -n "$TMUX" ] && [ "${RUNNING_DETACHED:-0}" != "1" ]; then
     fi
 fi
 
-# Parse CLI flags: --fresh / --scratch / --clean, --resume <ckpt>, --vision_mode {rgb,yuv}, or positional <ckpt>
+# Parse CLI flags: --fresh, --resume <ckpt>, --warm_start <ckpt>, --multi_branch/--stage1/--stage2, --allowed_tokens <csv>, --vision_mode {rgb,yuv}
 FRESH_START=0
 EXPLICIT_CKPT=""
+WARM_START_CKPT=""
 VISION_MODE="rgb"
+MULTI_BRANCH=0
+ALLOWED_TOKENS="-1.0,0.0,1.0"
 
 while [ $# -gt 0 ]; do
     case "$1" in
         --fresh|--scratch|clean|--clean)
             FRESH_START=1
             shift
+            ;;
+        --multi_branch|--multi-branch|--stage2|--stage-2)
+            MULTI_BRANCH=1
+            ALLOWED_TOKENS="-1.0,0.0,1.0"
+            shift
+            ;;
+        --stage1|--stage-1)
+            MULTI_BRANCH=1
+            ALLOWED_TOKENS="-1.0,0.0"
+            shift
+            ;;
+        --allowed_tokens|--allowed-tokens)
+            if [ -n "${2:-}" ]; then
+                MULTI_BRANCH=1
+                ALLOWED_TOKENS="$2"
+                shift 2
+            else
+                echo "Error: --allowed_tokens requires a comma-separated list (e.g. '-1.0,0.0')." >&2
+                exit 1
+            fi
+            ;;
+        --warm_start|--warm-start|--warm_start_policy)
+            if [ -n "${2:-}" ]; then
+                WARM_START_CKPT="$2"
+                shift 2
+            else
+                echo "Error: --warm_start requires a checkpoint path." >&2
+                exit 1
+            fi
             ;;
         --resume)
             if [ -n "${2:-}" ]; then
@@ -58,13 +90,22 @@ fi
 
 BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "main")
 BRANCH_TAG=$(echo "$BRANCH" | tr '/' '_')
-LOG_SUBDIR="logs/ppo_skrl_${BRANCH_TAG}"
+LOG_SUFFIX=""
+if [ "$MULTI_BRANCH" = "1" ]; then
+    LOG_SUFFIX="m006_3loop"
+    LOG_SUBDIR="logs/ppo_skrl_${BRANCH_TAG}_${LOG_SUFFIX}"
+else
+    LOG_SUBDIR="logs/ppo_skrl_${BRANCH_TAG}"
+fi
 
 # Create a new tmux session named 'training' in the background
 tmux new-session -d -s training
 
 # Resolve checkpoint or fresh start
-if [ "$FRESH_START" = "1" ]; then
+if [ -n "$WARM_START_CKPT" ]; then
+    LATEST_CKPT=""
+    echo "Warm-starting policy weights from: $WARM_START_CKPT (multi_branch=$MULTI_BRANCH, allowed_tokens=$ALLOWED_TOKENS, vision_mode=$VISION_MODE)"
+elif [ "$FRESH_START" = "1" ]; then
     LATEST_CKPT=""
     ./venv/bin/python - "$LOG_SUBDIR" <<'PYEOF'
 import json, os, sys, time
@@ -99,8 +140,23 @@ else
     fi
 fi
 
+ENV_EXPORTS="export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True; export PYTHONUNBUFFERED=1;"
+SENTINEL_ENV=""
+if [ "$MULTI_BRANCH" = "1" ]; then
+    ENV_EXPORTS="$ENV_EXPORTS export ARCPRO_RANDOMIZE_TURN_TOKENS=1; export ARCPRO_THREE_LOOP_GRAPH=1; export ARCPRO_ALLOWED_TOKENS=\"$ALLOWED_TOKENS\";"
+    SENTINEL_ENV="ARCPRO_RANDOMIZE_TURN_TOKENS=1 ARCPRO_THREE_LOOP_GRAPH=1 ARCPRO_ALLOWED_TOKENS=\"$ALLOWED_TOKENS\" "
+fi
+if [ -n "$WARM_START_CKPT" ]; then
+    SENTINEL_ENV="${SENTINEL_ENV}ARCPRO_WARM_START_CKPT=\"$WARM_START_CKPT\" "
+fi
+
 TRAIN_FLAGS="--vision_mode $VISION_MODE"
-if [ "$FRESH_START" = "1" ]; then
+if [ -n "$LOG_SUFFIX" ]; then
+    TRAIN_FLAGS="$TRAIN_FLAGS --log_suffix $LOG_SUFFIX"
+fi
+if [ -n "$WARM_START_CKPT" ]; then
+    TRAIN_FLAGS="$TRAIN_FLAGS --warm_start_policy $WARM_START_CKPT"
+elif [ "$FRESH_START" = "1" ]; then
     TRAIN_FLAGS="$TRAIN_FLAGS --fresh"
 elif [ -n "$LATEST_CKPT" ]; then
     TRAIN_FLAGS="$TRAIN_FLAGS --resume $LATEST_CKPT"
@@ -108,11 +164,11 @@ elif [ -n "$LATEST_CKPT" ]; then
 fi
 
 # Pane 0: Start the actual training, pipe output to tee so it logs AND shows on screen
-tmux send-keys -t training:0.0 "export PYTORCH_CUDA_ALLOC_CONF=expandable_segments:True; export PYTHONUNBUFFERED=1; /home/arika/IsaacLab/isaaclab.sh -p arcproLab/scripts/train_skrl.py --num_envs 48 --headless --enable_cameras --total_timesteps 5000000 $TRAIN_FLAGS 2>&1 | tee $LOG_FILE; echo 'Training process finished with exit code '\$?; bash" C-m
+tmux send-keys -t training:0.0 "$ENV_EXPORTS /home/arika/IsaacLab/isaaclab.sh -p arcproLab/scripts/train_skrl.py --num_envs 48 --headless --enable_cameras --total_timesteps 5000000 $TRAIN_FLAGS 2>&1 | tee $LOG_FILE; echo 'Training process finished with exit code '\$?; bash" C-m
 
 # Pane 1: Split vertically and start the autonomous self-healing sentinel with explicit log paths
 tmux split-window -t training:0 -v
-tmux send-keys -t training:0.1 "sleep 20 && ./venv/bin/python arcproLab/scripts/autonomous_sentinel.py --daemon --interval 30.0 --log-dir $LOG_SUBDIR --log-file $LOG_FILE" C-m
+tmux send-keys -t training:0.1 "sleep 20 && ${SENTINEL_ENV}./venv/bin/python arcproLab/scripts/autonomous_sentinel.py --daemon --interval 30.0 --log-dir $LOG_SUBDIR --log-file $LOG_FILE" C-m
 
-echo "Started 48-env SKRL training (vision_mode=$VISION_MODE) + autonomous sentinel in tmux."
+echo "Started 48-env SKRL training (vision_mode=$VISION_MODE, multi_branch=$MULTI_BRANCH, log_dir=$LOG_SUBDIR) + autonomous sentinel in tmux."
 echo "Run 'tmux attach -t training' to view it live!"

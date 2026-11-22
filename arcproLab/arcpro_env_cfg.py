@@ -276,6 +276,11 @@ class RewardCfg:
         func=mdp_rew.straightaway_zero_steer_penalty, weight=40.0
     )
 
+    # 3-Loop Multi-Branch Intersection Completion Bonus (strictly 0.0 in default M005 single-loop mode)
+    intersection_exit_bonus = RewTerm(
+        func=mdp_rew.intersection_exit_bonus, weight=25.0
+    )
+
 
 @configclass
 class TerminationCfg:

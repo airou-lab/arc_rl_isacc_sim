@@ -450,8 +450,9 @@ def process_checkpoint_probe_and_tuning(
     ckpt_key: str,
     logger: logging.Logger,
     auto_debias: bool = False,
+    tune_curriculum: bool = True,
 ) -> Optional[Dict[str, Any]]:
-    """Probe checkpoint, log telemetry, and apply dynamic bias curriculum tuning."""
+    """Probe checkpoint, log telemetry, and optionally apply M005 curriculum tuning."""
     logger.info(f"🎯 Probing checkpoint weights (CPU): {ckpt_key}")
     res = probe_checkpoint_bias(ckpt_path)
     if not res:
@@ -474,11 +475,12 @@ def process_checkpoint_probe_and_tuning(
         res["debiased_ckpt_path"] = debiased_ckpt_path
         logger.info(f"[Sentinel] Generated debiased checkpoint: {debiased_ckpt_path}")
 
-    tuning = auto_tune_curriculum_bias(res)
-    if tuning and tuning.get("tuned"):
-        logger.info(
-            f"[Sentinel] 🔄 Dynamic Curriculum Tuned: {tuning['reason']} -> {tuning['new_weights']}"
-        )
+    if tune_curriculum:
+        tuning = auto_tune_curriculum_bias(res)
+        if tuning and tuning.get("tuned"):
+            logger.info(
+                f"[Sentinel] 🔄 Dynamic Curriculum Tuned: {tuning['reason']} -> {tuning['new_weights']}"
+            )
     if res["is_neutral"]:
         logger.info(
             f"🏆 Checkpoint {ckpt_key} has achieved straightaway neutrality (|bias| <= 0.02)! "

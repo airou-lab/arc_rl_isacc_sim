@@ -1,13 +1,13 @@
 # ClearSet Codebase Directory Structure & Architectural Layout
 clearset_version: '1.0'
-last_updated: '2026-11-20T06:40:14.877784+00:00Z'
+last_updated: '2026-11-22T17:46:59.102311+00:00Z'
 root: '.'
 
 directories:
   arcproLab:
     layer: 'testing'
     tags: ["testing", "robotics", "config"]
-    primary_files: ["arcproLab/test_rewards.py", "arcproLab/verify.py", "arcproLab/arcpro_robot_cfg.py", "arcproLab/arcpro_env_cfg.py", "arcproLab/README.md"]
+    primary_files: ["arcproLab/test_rewards.py", "arcproLab/verify.py", "arcproLab/arcpro_robot_cfg.py", "arcproLab/README.md", "arcproLab/generate_track.py"]
   arcproLab/agents:
     layer: 'database'
     tags: ["database"]
@@ -15,7 +15,7 @@ directories:
   arcproLab/mdp:
     layer: 'config'
     tags: ["config"]
-    primary_files: ["arcproLab/mdp/spawner.py", "arcproLab/mdp/curriculum_config.py", "arcproLab/mdp/track_usd_extractor.py", "arcproLab/mdp/track_visualizer.py", "arcproLab/mdp/curriculum_sectors.json"]
+    primary_files: ["arcproLab/mdp/spawner.py", "arcproLab/mdp/curriculum_config.py", "arcproLab/mdp/track_usd_extractor.py", "arcproLab/mdp/track_visualizer.py", "arcproLab/mdp/visual_analytics.py"]
   arcproLab/policy_stack:
     layer: 'testing'
     tags: ["testing"]

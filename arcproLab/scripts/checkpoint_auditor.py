@@ -30,7 +30,6 @@ from mdp.track_topology import (  # noqa: E402, F401
     in_c4_turn,
 )
 from sentinel_utils import (  # noqa: E402, F401
-    CTA_DB_PATH,
     get_current_run_checkpoint,
     log_to_cta_db,
 )
@@ -341,6 +340,10 @@ def main() -> int:
             f"  Sectors: {args_cli.sectors} | Steps: {args_cli.steps} | "
             f"Auto-Heal: {args_cli.auto_heal}\n{'=' * 80}"
         )
+
+        # 5-sector M005 regression audit must always run in canonical single-loop mode
+        os.environ["ARCPRO_THREE_LOOP_GRAPH"] = "0"
+        os.environ["ARCPRO_RANDOMIZE_TURN_TOKENS"] = "0"
 
         env_cfg = ARCProEnvCfg()
         env_cfg.scene.num_envs = 1

@@ -1,10 +1,10 @@
 {
   "sector_weights": [
     0.2,
-    0.35,
-    0.1,
-    0.25,
-    0.1
+    0.2,
+    0.2,
+    0.2,
+    0.2
   ],
   "lookahead_distance": 1.2,
   "sectors": {
@@ -14,5 +14,5 @@
     "4": "Leg 2 Intersection Approach (-7.000, -7.100)",
     "5": "Top North Straightaway West & C4 Approach (-10.500, 7.100)"
   },
-  "updated_at": "2026-11-17T08:51:09.347195Z"
+  "updated_at": "2026-11-20T23:30:30.633428Z"
 }

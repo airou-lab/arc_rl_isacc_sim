@@ -87,12 +87,29 @@ class TrackManager:
         self.last_branch_ids = None
         self.branch_switched_mask = None
 
+        # Full 3-loop continuous directed road graph (M006 Phase 01b: 8 edges, 24 routes)
+        self.graph = None
+        self.last_route_ids = None
+
         self.sync_attempts = 0
         self.max_sync_attempts = 10
         self.wp_path = os.path.join(os.path.dirname(__file__), "track_centerline.npy")
         self.cache_path = os.path.join(
             os.path.dirname(__file__), "track_boundaries_1x.npz"
         )
+
+    def ensure_graph_loaded(self):
+        """Lazily load or build the 3-Loop Continuous Directed Road Graph on `self.device`."""
+        if self.graph is None:
+            try:
+                from mdp.track_graph import load_three_loop_graph
+            except ImportError:
+                from arcproLab.mdp.track_graph import load_three_loop_graph
+
+            self.graph = load_three_loop_graph(
+                device=self.device, bounds_path=self.cache_path
+            )
+        return self.graph
 
     def ensure_synced(self, target_lane_offset: float = 0.0):
         if (
@@ -469,16 +486,70 @@ class TrackManager:
             ),
         )
 
+    def _global_graph_nearest(
+        self, pos_xy: torch.Tensor, r_ids: torch.Tensor
+    ) -> torch.Tensor:
+        """Vectorized global nearest valid waypoint search across padded 3-loop routes."""
+        graph = self.ensure_graph_loaded()
+        n = pos_xy.shape[0]
+        r_clamped = torch.clamp(
+            r_ids.to(device=self.device, dtype=torch.long).view(-1),
+            min=0,
+            max=graph.route_waypoints_xy.shape[0] - 1,
+        )
+        # Search only along valid prefix [0, route_lengths[r]) using exact Euclidean distance
+        active_xy = graph.route_waypoints_xy[r_clamped]  # (N, MAX_LEN, 2)
+        dists = torch.norm(pos_xy[:, None, :] - active_xy, dim=2)
+        max_len = active_xy.shape[1]
+        col_idx = torch.arange(max_len, device=self.device, dtype=torch.long).unsqueeze(0)
+        valid_lens = graph.route_lengths[r_clamped].unsqueeze(1)
+        dists = torch.where(col_idx < valid_lens, dists, torch.full_like(dists, 1e6))
+        return torch.argmin(dists, dim=1)
+
     def reset_indices(
         self,
         env_ids: torch.Tensor | None = None,
         new_pos: torch.Tensor | None = None,
         branch_ids: torch.Tensor | None = None,
+        route_ids: torch.Tensor | None = None,
     ) -> None:
         """Reset cached marker distances and optionally re-index waypoints on reset."""
         self._cached_marker_pos_xy = None
         self.ensure_synced()
-        if new_pos is not None and self.waypoints is not None and len(self.waypoints) > 0:
+        if new_pos is not None and route_ids is not None:
+            pos_xy = new_pos[:, :2].to(device=self.device, dtype=torch.float32)
+            r_ids = route_ids.to(device=self.device, dtype=torch.long).view(-1)
+            closest_idx = self._global_graph_nearest(pos_xy, r_ids)
+            if env_ids is None or self.last_indices is None:
+                self.last_indices = closest_idx
+                self.last_route_ids = r_ids.clone()
+                self.last_branch_ids = (r_ids % 3).clone()
+                self.branch_switched_mask = torch.zeros_like(
+                    closest_idx, dtype=torch.bool
+                )
+            else:
+                self.last_indices[env_ids] = closest_idx
+                if (
+                    self.last_route_ids is None
+                    or self.last_route_ids.shape != self.last_indices.shape
+                ):
+                    self.last_route_ids = torch.zeros_like(self.last_indices)
+                self.last_route_ids[env_ids] = r_ids
+                if (
+                    self.last_branch_ids is None
+                    or self.last_branch_ids.shape != self.last_indices.shape
+                ):
+                    self.last_branch_ids = torch.zeros_like(self.last_indices)
+                self.last_branch_ids[env_ids] = r_ids % 3
+                if (
+                    self.branch_switched_mask is None
+                    or self.branch_switched_mask.shape != self.last_indices.shape
+                ):
+                    self.branch_switched_mask = torch.zeros_like(
+                        self.last_indices, dtype=torch.bool
+                    )
+                self.branch_switched_mask[env_ids] = False
+        elif new_pos is not None and self.waypoints is not None and len(self.waypoints) > 0:
             pos_xy = new_pos[:, :2].to(device=self.device, dtype=torch.float32)
             n_resets = pos_xy.shape[0]
             b_ids = self.resolve_branch_ids(n_resets, branch_ids=branch_ids)
@@ -522,6 +593,7 @@ class TrackManager:
         elif env_ids is None:
             self.last_indices = None
             self.last_branch_ids = None
+            self.last_route_ids = None
             self.branch_switched_mask = None
 
     def get_nearest_waypoint(
@@ -610,21 +682,102 @@ class TrackManager:
         search_window: int = 50,
         turn_token: torch.Tensor | float | int | None = None,
         branch_ids: torch.Tensor | None = None,
+        route_ids: torch.Tensor | None = None,
     ):
         """Calculates signed lateral error, heading error, and curvature.
 
         Maintains robust continuity using local search windows around last_indices,
-        and supports vectorized per-env branch indexing (Gate 1: branch 0=Left, 1=Straight, 2=Right).
+        and supports vectorized per-env branch indexing (Gate 1: branch 0=Left, 1=Straight, 2=Right)
+        and full 3-loop continuous directed routes (M006 Phase 01b: route_ids 0..23).
         """
         self.ensure_synced(target_lane_offset=target_lane_offset)
-        if self.branch_waypoints is None:
-            self._build_multi_branch_bank()
-
         num_envs = pos.shape[0]
-        num_wps = self.waypoints.shape[0]
         pos_xy = pos[:, :2].to(device=self.device, dtype=torch.float32)
         yaw_t = yaw.to(device=self.device, dtype=torch.float32).view(-1)
 
+        if route_ids is not None:
+            graph = self.ensure_graph_loaded()
+            n_routes = graph.route_waypoints.shape[0]
+            r_ids = torch.clamp(
+                route_ids.to(device=self.device, dtype=torch.long).view(-1),
+                min=0,
+                max=n_routes - 1,
+            )
+            if r_ids.shape[0] == 1 and num_envs > 1:
+                r_ids = r_ids.expand(num_envs)
+            env_idx_range = torch.arange(num_envs, device=self.device)
+            r_max = graph.route_lengths[r_ids] - 1
+
+            prev_r = self.last_route_ids
+            if prev_r is None or prev_r.shape[0] != num_envs:
+                switched = torch.zeros(num_envs, device=self.device, dtype=torch.bool)
+                closest_idx = self._global_graph_nearest(pos_xy, r_ids)
+                self.last_indices = closest_idx
+            else:
+                switched = r_ids != prev_r
+                # O(1) exact index handoff when exiting intersection connector onto next_edge
+                if self.last_indices is None or self.last_indices.shape[0] != num_envs:
+                    closest_idx = self._global_graph_nearest(pos_xy, r_ids)
+                else:
+                    prev_conn_end = graph.route_connector_end_idx[prev_r]
+                    prev_next_edge = graph.route_next_edge[prev_r]
+                    new_edge = r_ids // 3
+                    clean_handoff = (
+                        switched
+                        & (self.last_indices >= prev_conn_end)
+                        & (new_edge == prev_next_edge)
+                    )
+                    base_idx = torch.where(
+                        clean_handoff,
+                        torch.clamp(self.last_indices - prev_conn_end, min=0),
+                        self.last_indices,
+                    )
+                    base_idx = torch.minimum(torch.clamp(base_idx, min=0), r_max)
+
+                    offsets = torch.arange(
+                        -search_window,
+                        search_window + 1,
+                        device=self.device,
+                        dtype=torch.long,
+                    )
+                    cand_idx = torch.minimum(
+                        torch.clamp(base_idx.unsqueeze(1) + offsets.unsqueeze(0), min=0),
+                        r_max.unsqueeze(1),
+                    )
+                    cand_wps_xy = graph.route_waypoints_xy[
+                        r_ids.unsqueeze(1), cand_idx
+                    ]
+                    dists = torch.norm(pos_xy[:, None, :] - cand_wps_xy, dim=2)
+                    best_local = torch.argmin(dists, dim=1)
+                    closest_idx = cand_idx[env_idx_range, best_local]
+                    min_local_dist = dists[env_idx_range, best_local]
+
+                    need_global = (min_local_dist > 1.0) | (switched & (~clean_handoff))
+                    if need_global.any():
+                        global_idx = self._global_graph_nearest(pos_xy, r_ids)
+                        closest_idx = torch.where(need_global, global_idx, closest_idx)
+                self.last_indices = closest_idx
+
+            self.branch_switched_mask = switched
+            self.last_route_ids = r_ids.clone()
+            self.last_branch_ids = (r_ids % 3).clone()
+
+            closest_wp = graph.route_waypoints[r_ids, closest_idx]
+            kappa = graph.route_curvatures[r_ids, closest_idx]
+
+            wp_to_robot = pos_xy - closest_wp[:, :2]
+            wp_yaw = closest_wp[:, 2]
+            normal_x, normal_y = torch.sin(wp_yaw), -torch.cos(wp_yaw)
+            raw_lat_err = wp_to_robot[:, 0] * normal_x + wp_to_robot[:, 1] * normal_y
+            lat_err = raw_lat_err - target_lane_offset
+            head_err = yaw_t - wp_yaw
+            head_err = torch.atan2(torch.sin(head_err), torch.cos(head_err))
+            return lat_err, head_err, kappa
+
+        if self.branch_waypoints is None:
+            self._build_multi_branch_bank()
+
+        num_wps = self.waypoints.shape[0]
         b_ids = self.resolve_branch_ids(
             num_envs, turn_token=turn_token, branch_ids=branch_ids
         )
@@ -634,6 +787,7 @@ class TrackManager:
             switched = b_ids != self.last_branch_ids
         self.branch_switched_mask = switched
         self.last_branch_ids = b_ids.clone()
+        self.last_route_ids = None
 
         use_single_loop = bool((b_ids == 0).all().item()) and not bool(
             switched.any().item()
@@ -755,6 +909,7 @@ class TrackManager:
         search_window: int = 50,
         turn_token: torch.Tensor | float | int | None = None,
         branch_ids: torch.Tensor | None = None,
+        route_ids: torch.Tensor | None = None,
     ):
         """Backward-compatible alias for compute_errors."""
         return self.compute_errors(
@@ -764,6 +919,7 @@ class TrackManager:
             search_window=search_window,
             turn_token=turn_token,
             branch_ids=branch_ids,
+            route_ids=route_ids,
         )
 
     def get_forward_waypoints(
@@ -773,29 +929,44 @@ class TrackManager:
         offsets=[20, 40, 60, 80, 100],
         turn_token: torch.Tensor | float | int | None = None,
         branch_ids: torch.Tensor | None = None,
+        route_ids: torch.Tensor | None = None,
     ):
         """Extracts future waypoints relative to the robot's local frame."""
         if self.last_indices is None:
             return torch.zeros(pos.shape[0], len(offsets) * 2, device=self.device)
 
         self.ensure_synced()
-        if self.branch_waypoints is None:
-            self._build_multi_branch_bank()
-
         num_envs = pos.shape[0]
-        num_wps = self.waypoints.shape[0]
         pos_xy = pos[:, :2].to(device=self.device, dtype=torch.float32)
         yaw_t = yaw.to(device=self.device, dtype=torch.float32).view(-1)
         offsets_t = torch.tensor(offsets, device=self.device, dtype=torch.long)
 
-        if turn_token is None and branch_ids is None and (
+        active_routes = route_ids if route_ids is not None else self.last_route_ids
+        if active_routes is not None and turn_token is None and branch_ids is None:
+            graph = self.ensure_graph_loaded()
+            r_ids = torch.clamp(
+                active_routes.to(device=self.device, dtype=torch.long).view(-1),
+                min=0,
+                max=graph.route_waypoints.shape[0] - 1,
+            )
+            if r_ids.shape[0] == 1 and num_envs > 1:
+                r_ids = r_ids.expand(num_envs)
+            r_max = (graph.route_lengths[r_ids] - 1).unsqueeze(1)
+            raw_targets = self.last_indices.view(-1, 1) + offsets_t.unsqueeze(0)
+            target_indices = torch.minimum(torch.clamp(raw_targets, min=0), r_max)
+            target_wps = graph.route_waypoints[r_ids.unsqueeze(1), target_indices][:, :, :2]
+        elif turn_token is None and branch_ids is None and (
             self.last_branch_ids is None or bool((self.last_branch_ids == 0).all().item())
         ):
+            num_wps = self.waypoints.shape[0]
             target_indices = (
                 self.last_indices.view(-1, 1) + offsets_t
             ) % num_wps
             target_wps = self.waypoints[target_indices][:, :, :2]
         else:
+            if self.branch_waypoints is None:
+                self._build_multi_branch_bank()
+            num_wps = self.waypoints.shape[0]
             b_ids = (
                 self.resolve_branch_ids(
                     num_envs, turn_token=turn_token, branch_ids=branch_ids
@@ -839,6 +1010,7 @@ class TrackManager:
         track_dir: torch.Tensor | None = None,
         turn_token: torch.Tensor | float | int | None = None,
         branch_ids: torch.Tensor | None = None,
+        route_ids: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Calculates lookahead track curvature in the vehicle's ego frame."""
         if (
@@ -860,14 +1032,46 @@ class TrackManager:
         if self.last_indices.numel() == 0:
             return torch.empty(0, device=self.device, dtype=torch.float32)
 
-        if self.branch_curvatures is None:
-            self._build_multi_branch_bank()
-
         num_envs = self.last_indices.shape[0]
         num_wps = self.curvature_tensor.shape[0]
 
         if num_wps == 0:
             return torch.zeros(num_envs, device=self.device, dtype=torch.float32)
+
+        active_routes = route_ids if route_ids is not None else self.last_route_ids
+        if active_routes is not None and turn_token is None and branch_ids is None:
+            graph = self.ensure_graph_loaded()
+            step_offset = int(round(lookahead_distance / max(graph.ds, 1e-4)))
+            fracs = torch.linspace(0.0, 1.0, steps=5, device=self.device)
+            step_offsets = torch.round(fracs * step_offset).to(dtype=torch.long)
+            r_ids = torch.clamp(
+                active_routes.to(device=self.device, dtype=torch.long).view(-1),
+                min=0,
+                max=graph.route_curvatures.shape[0] - 1,
+            )
+            if r_ids.shape[0] == 1 and num_envs > 1:
+                r_ids = r_ids.expand(num_envs)
+            r_max = (graph.route_lengths[r_ids] - 1).unsqueeze(1)
+            base_indices = self.last_indices.to(
+                device=self.device, dtype=torch.long
+            ).unsqueeze(1)
+            window_indices = torch.minimum(
+                torch.clamp(base_indices + step_offsets.unsqueeze(0), min=0), r_max
+            )
+            kappa_window = graph.route_curvatures[
+                r_ids.unsqueeze(1), window_indices
+            ].to(device=self.device, dtype=torch.float32)
+            max_idx = torch.argmax(torch.abs(kappa_window), dim=1, keepdim=True)
+            signed_curvature = torch.gather(kappa_window, dim=1, index=max_idx).squeeze(1)
+            signed_curvature = torch.nan_to_num(
+                signed_curvature, nan=0.0, posinf=3.0, neginf=-3.0
+            )
+            return torch.clamp(signed_curvature, min=-3.0, max=3.0).to(
+                device=self.device, dtype=torch.float32
+            )
+
+        if self.branch_curvatures is None:
+            self._build_multi_branch_bank()
 
         step_offset = int(round(lookahead_distance / 0.010))
 

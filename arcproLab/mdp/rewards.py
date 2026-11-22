@@ -27,6 +27,7 @@ try:
         in_any_corner,
         in_branch_permeable_gate,
         in_c2_turn,
+        in_four_way_junction,
         in_intersection_expert_zone,
         in_multi_branch_intersection,
         in_stop_bar,
@@ -41,6 +42,7 @@ except ImportError:
         in_any_corner,
         in_branch_permeable_gate,
         in_c2_turn,
+        in_four_way_junction,
         in_intersection_expert_zone,
         in_multi_branch_intersection,
         in_stop_bar,
@@ -102,17 +104,31 @@ def waypoint_progress_reward(
 
     current_idx = tm.last_indices.clone()
     num_wps = tm.waypoints.shape[0]
-    current_branch = env.extras.get("active_branch_ids", None)
-    if (
-        not isinstance(current_branch, torch.Tensor)
-        or current_branch.shape != current_idx.shape
-    ):
-        current_branch = (
-            tm.last_branch_ids.clone()
-            if isinstance(getattr(tm, "last_branch_ids", None), torch.Tensor)
-            and tm.last_branch_ids.shape == current_idx.shape
-            else torch.zeros_like(current_idx)
-        )
+    graph_mode_active = bool(env.extras.get("graph_mode_active", False))
+    if graph_mode_active:
+        current_branch = env.extras.get("active_route_ids", None)
+        if (
+            not isinstance(current_branch, torch.Tensor)
+            or current_branch.shape != current_idx.shape
+        ):
+            current_branch = (
+                tm.last_route_ids.clone()
+                if isinstance(getattr(tm, "last_route_ids", None), torch.Tensor)
+                and tm.last_route_ids.shape == current_idx.shape
+                else torch.zeros_like(current_idx)
+            )
+    else:
+        current_branch = env.extras.get("active_branch_ids", None)
+        if (
+            not isinstance(current_branch, torch.Tensor)
+            or current_branch.shape != current_idx.shape
+        ):
+            current_branch = (
+                tm.last_branch_ids.clone()
+                if isinstance(getattr(tm, "last_branch_ids", None), torch.Tensor)
+                and tm.last_branch_ids.shape == current_idx.shape
+                else torch.zeros_like(current_idx)
+            )
 
     # Initialize tracking state on first call
     if (
@@ -135,7 +151,7 @@ def waypoint_progress_reward(
     prev_idx = env.extras["prev_wp_idx_reward"]
     prev_branch = env.extras.get("prev_branch_id_reward", None)
 
-    # Re-anchor prev_idx whenever an environment switched active branches since the last reward step
+    # Re-anchor prev_idx whenever an environment switched active routes/branches since the last reward step
     branch_switched = env.extras.get("branch_switched_mask", None)
     switched = torch.zeros_like(current_idx, dtype=torch.bool)
     if (
@@ -151,9 +167,12 @@ def waypoint_progress_reward(
     if switched.any():
         prev_idx = torch.where(switched, current_idx, prev_idx)
 
-    # Compute true step delta (handles wrap-around)
-    delta = (current_idx - prev_idx) % num_wps
-    delta_real = torch.where(delta > num_wps // 2, delta - num_wps, delta).float()
+    # Compute true step delta (open polylines in 3-loop graph mode never wrap mod 5000)
+    if graph_mode_active:
+        delta_real = (current_idx - prev_idx).float()
+    else:
+        delta = (current_idx - prev_idx) % num_wps
+        delta_real = torch.where(delta > num_wps // 2, delta - num_wps, delta).float()
 
     # Apply track direction so forward movement is always positive
     if "track_dir" in env.extras:
@@ -328,9 +347,13 @@ def boundary_penalty(env: ManagerBasedRLEnv) -> torch.Tensor:
         "branch_token", env.extras.get("turn_token", None)
     )
     multi_branch_active = bool(env.extras.get("multi_branch_active", False))
-    permeable_white_mask = in_branch_permeable_gate(
-        x, y, dist_g, turn_token=branch_token, multi_branch_active=multi_branch_active
-    )
+    graph_mode_active = bool(env.extras.get("graph_mode_active", False))
+    if graph_mode_active:
+        permeable_white_mask = in_stop_bar(x, y, dist_g) | in_four_way_junction(x, y)
+    else:
+        permeable_white_mask = in_branch_permeable_gate(
+            x, y, dist_g, turn_token=branch_token, multi_branch_active=multi_branch_active
+        )
     masked_too_close_w = torch.where(
         permeable_white_mask, torch.zeros_like(too_close_w), too_close_w
     )
@@ -451,7 +474,11 @@ def curvature_speed_reward(env: ManagerBasedRLEnv) -> torch.Tensor:
     )
 
     x, y = _get_local_xy(env)
-    in_corner_zone = in_any_corner(x, y) | (effective_kappa > 0.22)
+    graph_mode_active = bool(env.extras.get("graph_mode_active", False))
+    if graph_mode_active:
+        in_corner_zone = in_four_way_junction(x, y) | (effective_kappa > 0.22)
+    else:
+        in_corner_zone = in_any_corner(x, y) | (effective_kappa > 0.22)
     target_speed = torch.where(
         in_corner_zone, torch.tensor(0.35, device=env.device), target_speed
     )
@@ -495,9 +522,9 @@ def lane_centering_reward(env: ManagerBasedRLEnv) -> torch.Tensor:
     """
     Rewards staying centered in the lane while eliminating non-flared static width offset
     tug-of-war:
-      - When `(dist_y + dist_w <= 0.45) & (~in_c2_turn(x, y))`:
+      - When `(dist_y + dist_w <= 0.45) & (~in_inter_zone)`:
         `lane_diff = torch.minimum(torch.abs(dist_y - dist_w), 2.0 * torch.abs(lat_err))`
-      - When flared (`dist_y + dist_w > 0.45`) or inside intersection (`in_c2_turn(x, y)`):
+      - When flared (`dist_y + dist_w > 0.45`) or inside intersection:
         `lane_diff = 2.0 * torch.abs(lat_err)`
     """
     _ensure_road_state_if_empty(env)
@@ -517,11 +544,15 @@ def lane_centering_reward(env: ManagerBasedRLEnv) -> torch.Tensor:
         "branch_token", env.extras.get("turn_token", None)
     )
     multi_branch_active = bool(env.extras.get("multi_branch_active", False))
-    in_inter_zone = in_c2_turn(x, y) | (
-        in_multi_branch_intersection(x, y)
-        if multi_branch_active
-        else torch.zeros_like(lat_err, dtype=torch.bool)
-    )
+    graph_mode_active = bool(env.extras.get("graph_mode_active", False))
+    if graph_mode_active:
+        in_inter_zone = in_four_way_junction(x, y)
+    else:
+        in_inter_zone = in_c2_turn(x, y) | (
+            in_multi_branch_intersection(x, y)
+            if multi_branch_active
+            else torch.zeros_like(lat_err, dtype=torch.bool)
+        )
     non_flared = ((dist_y + dist_w) <= FLARED_LANE_WIDTH_THRESH) & (~in_inter_zone)
     lane_diff = torch.where(
         non_flared,
@@ -533,12 +564,13 @@ def lane_centering_reward(env: ManagerBasedRLEnv) -> torch.Tensor:
         0.6 * torch.exp(-15.0 * lane_diff) + 0.4 * torch.exp(-4.0 * lane_diff)
     ).to(device=env.device)
 
-    in_wrong_lane = in_wrong_lane_intersection(
-        x, y, turn_token=branch_token, multi_branch_active=multi_branch_active
-    )
-    r_centering = torch.where(
-        in_wrong_lane, torch.tensor(-1.0, device=env.device), r_centering
-    )
+    if not graph_mode_active:
+        in_wrong_lane = in_wrong_lane_intersection(
+            x, y, turn_token=branch_token, multi_branch_active=multi_branch_active
+        )
+        r_centering = torch.where(
+            in_wrong_lane, torch.tensor(-1.0, device=env.device), r_centering
+        )
 
     forward_vel = torch.norm(env.scene["robot"].data.root_lin_vel_b[:, :2], dim=1).to(
         device=env.device
@@ -565,6 +597,9 @@ def intersection_expert_reward(env: ManagerBasedRLEnv) -> torch.Tensor:
     lat_err = env.extras.get("lat_err", torch.zeros(env.num_envs, device=env.device))
     head_err = env.extras.get("head_err", torch.zeros(env.num_envs, device=env.device))
     kappa = env.extras.get("kappa", torch.zeros(env.num_envs, device=env.device))
+    lookahead_kappa = env.extras.get(
+        "lookahead_kappa", torch.zeros(env.num_envs, device=env.device)
+    )
 
     delta_ff = torch.atan(0.33 * kappa) / 0.68
     target_steer = torch.clamp(
@@ -586,15 +621,23 @@ def intersection_expert_reward(env: ManagerBasedRLEnv) -> torch.Tensor:
 
     x, y = _get_local_xy(env)
     multi_branch_active = bool(env.extras.get("multi_branch_active", False))
-    in_zone = (
-        in_any_corner(x, y)
-        | in_intersection_expert_zone(x, y)
-        | (
-            in_multi_branch_intersection(x, y)
-            if multi_branch_active
-            else torch.zeros_like(speed, dtype=torch.bool)
+    graph_mode_active = bool(env.extras.get("graph_mode_active", False))
+    if graph_mode_active:
+        in_zone = (
+            in_four_way_junction(x, y)
+            | (torch.abs(kappa) > 0.15)
+            | (torch.abs(lookahead_kappa.view_as(kappa)) > 0.15)
         )
-    )
+    else:
+        in_zone = (
+            in_any_corner(x, y)
+            | in_intersection_expert_zone(x, y)
+            | (
+                in_multi_branch_intersection(x, y)
+                if multi_branch_active
+                else torch.zeros_like(speed, dtype=torch.bool)
+            )
+        )
 
     straight_guidance = torch.exp(-25.0 * torch.square(current_steer - target_steer))
     # At a red stop bar outside or inside the intersection, reward stopping + steering alignment
@@ -610,13 +653,31 @@ def intersection_expert_reward(env: ManagerBasedRLEnv) -> torch.Tensor:
     return active_guidance * effective_gate
 
 
+def intersection_exit_bonus(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """One-shot positive reward impulse upon cleanly exiting J55 or J18 onto the commanded branch in 3-loop graph mode.
+
+    Strictly returns 0.0 in default M005 single-loop mode (`graph_mode_active=False`).
+    Scaled inversely by `step_dt` so `RewardCfg.intersection_exit_bonus.weight = 25.0` delivers exact `+25.0`.
+    """
+    if not bool(env.extras.get("graph_mode_active", False)):
+        return torch.zeros(env.num_envs, device=env.device, dtype=torch.float32)
+    just_exited = env.extras.get(
+        "just_exited", torch.zeros(env.num_envs, device=env.device, dtype=torch.bool)
+    )
+    exit_correct = env.extras.get(
+        "exit_correct", torch.zeros(env.num_envs, device=env.device, dtype=torch.float32)
+    )
+    completed = just_exited & (exit_correct > 0.5)
+    inv_dt = 1.0 / max(float(getattr(env, "step_dt", 0.02)), 1e-6)
+    return inv_dt * completed.float()
+
+
 def straightaway_zero_steer_penalty(env: ManagerBasedRLEnv) -> torch.Tensor:
     """
     Smoothly penalizes non-zero steering on straightaways weighted by lane centering
     (`center_weight = exp(-(lat_err / 0.04)^2)`).
-    Strictly gated by `~in_corner_zone` (`~(in_any_corner(x, y) | high_curvature | is_turn_token)`)
-    so straightaway spawns receive smooth zero-steer regularization near the centerline while
-    corrective steering when displaced laterally smoothly attenuates without a hard cutoff.
+    Strictly gated by `~in_corner_zone` so straightaway spawns receive smooth zero-steer
+    regularization near the centerline while corner approaches remain unrestricted.
     """
     if env.action_manager.action is None or env.action_manager.action.shape[1] < 1:
         return torch.zeros(env.num_envs, device=env.device)
@@ -625,6 +686,9 @@ def straightaway_zero_steer_penalty(env: ManagerBasedRLEnv) -> torch.Tensor:
     current_steer = env.action_manager.action[:, 0]
     lat_err = env.extras.get("lat_err", torch.zeros(env.num_envs, device=env.device))
     kappa = env.extras.get("kappa", torch.zeros(env.num_envs, device=env.device))
+    lookahead_kappa = env.extras.get(
+        "lookahead_kappa", torch.zeros(env.num_envs, device=env.device)
+    )
 
     x, y = _get_local_xy(env)
     high_curvature = torch.abs(kappa) > 0.15
@@ -646,7 +710,16 @@ def straightaway_zero_steer_penalty(env: ManagerBasedRLEnv) -> torch.Tensor:
             turn_token = torch.zeros(env.num_envs, device=env.device)
 
     is_turn_token = torch.abs(turn_token) >= 0.1
-    in_corner_zone = in_any_corner(x, y) | high_curvature | is_turn_token
+    graph_mode_active = bool(env.extras.get("graph_mode_active", False))
+    if graph_mode_active:
+        in_corner_zone = (
+            in_four_way_junction(x, y)
+            | high_curvature
+            | (torch.abs(lookahead_kappa.view_as(kappa)) > 0.15)
+            | is_turn_token
+        )
+    else:
+        in_corner_zone = in_any_corner(x, y) | high_curvature | is_turn_token
 
     in_straight = ~in_corner_zone
     center_weight = torch.exp(-torch.square(lat_err / 0.04))

@@ -223,6 +223,12 @@ def in_junction_18_box(x: Any, y: Any) -> torch.Tensor:
     return (tx >= -17.50) & (tx <= -14.80) & (ty >= 5.50) & (ty <= 8.50)
 
 
+def in_four_way_junction(x: Any, y: Any) -> torch.Tensor:
+    """Union of the two physical 4-way intersections (junction_55 and junction_18)."""
+    tx, ty = _prepare_xy(x, y)
+    return in_junction_55_box(tx, ty) | in_junction_18_box(tx, ty)
+
+
 def in_multi_branch_intersection(x: Any, y: Any) -> torch.Tensor:
     """Union of all multi-branch intersection envelopes (junction_55, junction_18, C2 including R=0.50m right-turn arc)."""
     tx, ty = _prepare_xy(x, y)
@@ -503,11 +509,15 @@ def compute_step_road_state(
         from arcproLab.mdp.curriculum_config import get_lookahead_distance
         from arcproLab.mdp.track_manager import get_track_manager
 
-    # 1. RoadManager turn_token & multi-branch routing update (runs BEFORE TrackManager geometry)
+    # 1. RoadManager turn_token & multi-branch/3-loop graph routing update (runs BEFORE TrackManager geometry)
     active_branch_ids = None
+    active_route_ids = None
+    current_edge_ids = None
     multi_branch_active = False
+    graph_mode_active = False
     exit_correct = torch.zeros(num_envs, device=device, dtype=torch.float32)
     just_exited = torch.zeros(num_envs, device=device, dtype=torch.bool)
+    junction_completions = torch.zeros(num_envs, device=device, dtype=torch.long)
     try:
         try:
             from mdp.road_manager import get_road_manager
@@ -518,13 +528,23 @@ def compute_step_road_state(
         rm.update(env)
         turn_tokens, _ = rm.get_nav_commands()
         turn_token = turn_tokens.squeeze(1)
-        if hasattr(rm, "is_multi_branch_active") and rm.is_multi_branch_active():
+        if hasattr(rm, "is_graph_mode_active") and rm.is_graph_mode_active():
+            graph_mode_active = True
+            multi_branch_active = True
+            active_route_ids = rm.get_active_route_ids()
+            current_edge_ids = rm.get_current_edge_ids()
+            active_branch_ids = rm.get_active_branch_ids()
+        elif hasattr(rm, "is_multi_branch_active") and rm.is_multi_branch_active():
             multi_branch_active = True
             active_branch_ids = rm.get_active_branch_ids()
         if hasattr(rm, "exit_correct") and isinstance(rm.exit_correct, torch.Tensor):
             exit_correct = rm.exit_correct.clone()
         if hasattr(rm, "just_exited") and isinstance(rm.just_exited, torch.Tensor):
             just_exited = rm.just_exited.clone()
+        if hasattr(rm, "junction_completions") and isinstance(
+            rm.junction_completions, torch.Tensor
+        ):
+            junction_completions = rm.junction_completions.clone()
     except Exception:
         turn_token = torch.where(
             in_any_corner(local_pos[:, 0], local_pos[:, 1]),
@@ -532,9 +552,13 @@ def compute_step_road_state(
             torch.zeros(num_envs, device=device, dtype=torch.float32),
         )
 
-    # 2. TrackManager geometry & marker distances (bound to active_branch_ids when multi-branch is active)
+    # 2. TrackManager geometry & marker distances (bound to active_route_ids or active_branch_ids)
     tm = get_track_manager(device=device)
-    if multi_branch_active and active_branch_ids is not None:
+    if graph_mode_active and active_route_ids is not None:
+        lat_err, raw_head_err, kappa = tm.compute_errors(
+            local_pos, yaw, route_ids=active_route_ids
+        )
+    elif multi_branch_active and active_branch_ids is not None:
         lat_err, raw_head_err, kappa = tm.compute_errors(
             local_pos, yaw, branch_ids=active_branch_ids
         )
@@ -548,28 +572,35 @@ def compute_step_road_state(
         else torch.zeros(num_envs, device=device, dtype=torch.bool)
     )
 
-    computed_dir = torch.where(
-        torch.abs(raw_head_err) > 1.5708, -1.0, 1.0
-    ).to(device=device, dtype=torch.float32)
-
-    if (
-        "track_dir" not in env.extras
-        or not isinstance(env.extras["track_dir"], torch.Tensor)
-        or env.extras["track_dir"].shape != computed_dir.shape
-    ):
-        env.extras["track_dir"] = computed_dir
+    if graph_mode_active:
+        # Every directed edge in the 3-loop graph is already oriented in the forward travel direction
+        env.extras["track_dir"] = torch.ones(
+            num_envs, device=device, dtype=torch.float32
+        )
+        env.extras["_track_dir_reset_mask"] = None
     else:
-        reset_mask = env.extras.get("_track_dir_reset_mask", None)
-        if isinstance(reset_mask, torch.Tensor) and reset_mask.shape == computed_dir.shape:
-            reset_or_switch = reset_mask | branch_switched_mask
-            env.extras["track_dir"] = torch.where(
-                reset_or_switch, computed_dir, env.extras["track_dir"]
-            )
-            env.extras["_track_dir_reset_mask"] = None
-        elif branch_switched_mask.any():
-            env.extras["track_dir"] = torch.where(
-                branch_switched_mask, computed_dir, env.extras["track_dir"]
-            )
+        computed_dir = torch.where(
+            torch.abs(raw_head_err) > 1.5708, -1.0, 1.0
+        ).to(device=device, dtype=torch.float32)
+
+        if (
+            "track_dir" not in env.extras
+            or not isinstance(env.extras["track_dir"], torch.Tensor)
+            or env.extras["track_dir"].shape != computed_dir.shape
+        ):
+            env.extras["track_dir"] = computed_dir
+        else:
+            reset_mask = env.extras.get("_track_dir_reset_mask", None)
+            if isinstance(reset_mask, torch.Tensor) and reset_mask.shape == computed_dir.shape:
+                reset_or_switch = reset_mask | branch_switched_mask
+                env.extras["track_dir"] = torch.where(
+                    reset_or_switch, computed_dir, env.extras["track_dir"]
+                )
+                env.extras["_track_dir_reset_mask"] = None
+            elif branch_switched_mask.any():
+                env.extras["track_dir"] = torch.where(
+                    branch_switched_mask, computed_dir, env.extras["track_dir"]
+                )
 
     is_reverse = env.extras["track_dir"] < 0
     head_err = torch.where(
@@ -581,7 +612,12 @@ def compute_step_road_state(
 
     dist_y, dist_w, dist_g = tm.compute_marker_distances(local_pos)
 
-    if multi_branch_active and active_branch_ids is not None:
+    if graph_mode_active and active_route_ids is not None:
+        lookahead_kappa = tm.get_lookahead_curvature(
+            lookahead_distance=get_lookahead_distance(),
+            route_ids=active_route_ids,
+        ).to(device=device, dtype=torch.float32)
+    elif multi_branch_active and active_branch_ids is not None:
         lookahead_kappa = tm.get_lookahead_curvature(
             lookahead_distance=get_lookahead_distance(),
             track_dir=env.extras["track_dir"],
@@ -642,6 +678,16 @@ def compute_step_road_state(
         if active_branch_ids is not None
         else torch.zeros(num_envs, device=device, dtype=torch.long)
     )
+    resolved_route_ids = (
+        active_route_ids
+        if active_route_ids is not None
+        else torch.zeros(num_envs, device=device, dtype=torch.long)
+    )
+    resolved_edge_ids = (
+        current_edge_ids
+        if current_edge_ids is not None
+        else torch.zeros(num_envs, device=device, dtype=torch.long)
+    )
     branch_token = (
         (resolved_branch_ids.to(dtype=torch.float32) - 1.0)
         if multi_branch_active
@@ -664,10 +710,14 @@ def compute_step_road_state(
     env.extras["go_signal"] = go_signal
     env.extras["goal_dist"] = goal_dist
     env.extras["multi_branch_active"] = multi_branch_active
+    env.extras["graph_mode_active"] = graph_mode_active
     env.extras["active_branch_ids"] = resolved_branch_ids
+    env.extras["active_route_ids"] = resolved_route_ids
+    env.extras["current_edge_ids"] = resolved_edge_ids
     env.extras["branch_switched_mask"] = branch_switched_mask
     env.extras["exit_correct"] = exit_correct
     env.extras["just_exited"] = just_exited
+    env.extras["junction_completions"] = junction_completions
 
     state_dict: Dict[str, torch.Tensor] = {
         "local_pos": local_pos,
@@ -689,9 +739,12 @@ def compute_step_road_state(
         "goal_dist": goal_dist,
         "track_dir": env.extras["track_dir"],
         "active_branch_ids": resolved_branch_ids,
+        "active_route_ids": resolved_route_ids,
+        "current_edge_ids": resolved_edge_ids,
         "branch_switched_mask": branch_switched_mask,
         "exit_correct": exit_correct,
         "just_exited": just_exited,
+        "junction_completions": junction_completions,
     }
 
     env.extras["_road_state_pos"] = local_pos.clone()
@@ -735,6 +788,7 @@ __all__ = [
     "in_stop_bar",
     "in_junction_55_box",
     "in_junction_18_box",
+    "in_four_way_junction",
     "in_multi_branch_intersection",
     "in_branch_permeable_gate",
     "in_wrong_lane_north",

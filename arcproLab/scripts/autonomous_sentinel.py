@@ -52,9 +52,33 @@ class AutonomousSentinel:
             os.environ["ARCPRO_LOG_FILE"] = os.path.abspath(log_file)
         self.state = load_state()
 
+    def _is_multi_branch_mode(self) -> bool:
+        """Return True when M006 randomized turn-token / 3-loop graph mode is active."""
+        for key in ("ARCPRO_THREE_LOOP_GRAPH", "ARCPRO_RANDOMIZE_TURN_TOKENS"):
+            if os.environ.get(key, "").strip().lower() in ("1", "true", "yes"):
+                return True
+        return False
+
+    def _build_start_cmd(self, resume_ckpt: str = "") -> List[str]:
+        """Build start_tmux_training.sh restart command preserving M006 multi-branch & warm-start flags."""
+        cmd = ["bash", START_SCRIPT]
+        if self._is_multi_branch_mode():
+            allowed = os.environ.get("ARCPRO_ALLOWED_TOKENS", "-1.0,0.0,1.0").strip()
+            cmd.extend(
+                ["--multi_branch", "--allowed_tokens", allowed or "-1.0,0.0,1.0"]
+            )
+        if resume_ckpt:
+            cmd.extend(["--resume", resume_ckpt])
+        elif self._is_multi_branch_mode():
+            ws_ckpt = os.environ.get("ARCPRO_WARM_START_CKPT", "").strip()
+            existing = su.get_current_run_checkpoint(log_dir=self.log_dir)
+            if not existing and ws_ckpt and os.path.isfile(ws_ckpt):
+                cmd.extend(["--warm_start", ws_ckpt])
+        return cmd
+
     def _apply_curriculum_stage(self, updates: Dict[str, Any]) -> None:
-        """Apply valid 5-sector curriculum weight/lookahead updates if not in dry-run mode."""
-        if self.dry_run:
+        """Apply valid 5-sector curriculum weight/lookahead updates if not in dry-run/multi-branch mode."""
+        if self.dry_run or self._is_multi_branch_mode():
             return
         try:
             from mdp.curriculum_config import update_curriculum_config
@@ -168,50 +192,68 @@ class AutonomousSentinel:
         if s1:
             failures.append(f"CRAWLING_TRAP: avg_speed={spd:.2f} m/s (< 0.25)")
 
-        # Sentinel 2: Corner 1 Apex Cliff / Understeer Lockup Sentinel
+        multi_branch = self._is_multi_branch_mode()
+
+        # Sentinel 2: Corner 1 Apex Cliff / Understeer Lockup Sentinel (M005 single-loop only)
         s2 = False
-        start_step = self.state.get("apex_cliff_eval_start_step", 0)
-        if start_step == 0 or last.step < 300000:
-            self.state["apex_cliff_eval_start_step"] = last.step
-            self.state["step_window_max_len"] = max_len
+        if multi_branch:
+            sents["sentinel_2_apex_cliff"] = {
+                "triggered": False,
+                "skipped": "multi_branch_mode",
+            }
         else:
-            prev_max = self.state.get("step_window_max_len", 0)
-            self.state["step_window_max_len"] = max(prev_max, max_len)
-            if (last.step - start_step) >= 50000:
-                window_max = self.state["step_window_max_len"]
-                if window_max <= 300 and not (window_max == 0 and wps_climbing):
-                    s2 = True
-                else:
-                    self.state["apex_cliff_trigger_count"] = 0
+            start_step = self.state.get("apex_cliff_eval_start_step", 0)
+            if start_step == 0 or last.step < 300000:
                 self.state["apex_cliff_eval_start_step"] = last.step
                 self.state["step_window_max_len"] = max_len
+            else:
+                prev_max = self.state.get("step_window_max_len", 0)
+                self.state["step_window_max_len"] = max(prev_max, max_len)
+                if (last.step - start_step) >= 50000:
+                    window_max = self.state["step_window_max_len"]
+                    if window_max <= 300 and not (window_max == 0 and wps_climbing):
+                        s2 = True
+                    else:
+                        self.state["apex_cliff_trigger_count"] = 0
+                    self.state["apex_cliff_eval_start_step"] = last.step
+                    self.state["step_window_max_len"] = max_len
 
-        w_max = self.state.get("step_window_max_len", 0)
-        ds = last.step - self.state.get("apex_cliff_eval_start_step", last.step)
-        sents["sentinel_2_apex_cliff"] = dict(
-            triggered=s2, window_max_len=w_max, step_delta=ds
-        )
-        if s2:
-            failures.append(f"CORNER1_APEX_CLIFF: max(Len)={w_max} <= 300 in 50k steps")
+            w_max = self.state.get("step_window_max_len", 0)
+            ds = last.step - self.state.get("apex_cliff_eval_start_step", last.step)
+            sents["sentinel_2_apex_cliff"] = dict(
+                triggered=s2, window_max_len=w_max, step_delta=ds
+            )
+            if s2:
+                failures.append(
+                    f"CORNER1_APEX_CLIFF: max(Len)={w_max} <= 300 in 50k steps"
+                )
 
-        # Sentinel 3: Outer Shoulder Wall-Hugging Sentinel
+        # Sentinel 3: Outer Shoulder Wall-Hugging Sentinel (M005 single-loop only)
         s3 = False
-        if (
-            last.step >= 100000
-            and avg_len < 110.0
-            and max_len < 300
-            and spd >= 0.50
-            and rew < 600.0
-        ):
-            self.state["wall_hugging_consecutive_count"] += 1
-            s3 = self.state["wall_hugging_consecutive_count"] >= 15
+        if multi_branch:
+            sents["sentinel_3_wall_hugging"] = {
+                "triggered": False,
+                "skipped": "multi_branch_mode",
+            }
         else:
-            c3 = self.state["wall_hugging_consecutive_count"] - 1
-            self.state["wall_hugging_consecutive_count"] = max(0, c3)
-        c3 = self.state["wall_hugging_consecutive_count"]
-        sents["sentinel_3_wall_hugging"] = {"triggered": s3, "consecutive": c3}
-        if s3:
-            failures.append(f"WALL_HUGGING: ep_len={avg_len:.1f} < 110, max={max_len}")
+            if (
+                last.step >= 100000
+                and avg_len < 110.0
+                and max_len < 300
+                and spd >= 0.50
+                and rew < 600.0
+            ):
+                self.state["wall_hugging_consecutive_count"] += 1
+                s3 = self.state["wall_hugging_consecutive_count"] >= 15
+            else:
+                c3 = self.state["wall_hugging_consecutive_count"] - 1
+                self.state["wall_hugging_consecutive_count"] = max(0, c3)
+            c3 = self.state["wall_hugging_consecutive_count"]
+            sents["sentinel_3_wall_hugging"] = {"triggered": s3, "consecutive": c3}
+            if s3:
+                failures.append(
+                    f"WALL_HUGGING: ep_len={avg_len:.1f} < 110, max={max_len}"
+                )
 
         # Sentinel 4: Policy Collapse & Divergence Sentinel
         s4 = False
@@ -259,17 +301,22 @@ class AutonomousSentinel:
             if not self.dry_run:
                 subprocess.run("pkill -9 -f '[i]saac-sim|[t]rain_skrl.py'", shell=True)
                 time.sleep(5)
-            restart_cmd = ["bash", START_SCRIPT]
+            restart_cmd = self._build_start_cmd()
         elif "CRAWLING" in f_up:
-            w = [0.30, 0.20, 0.20, 0.20, 0.10]
-            summary = (
-                "Rebalanced sector_weights=[0.30, 0.20, 0.20, 0.20, 0.10] and lookahead_distance=1.2"
-            )
-            touched.append(su.CURRICULUM_CFG_PATH)
-            self._apply_curriculum_stage(
-                {"sector_weights": w, "lookahead_distance": 1.2}
-            )
-            restart_cmd = ["bash", START_SCRIPT]
+            if self._is_multi_branch_mode():
+                summary = (
+                    "Crawling detected in multi-branch mode: restarting training cleanly"
+                )
+            else:
+                w = [0.30, 0.20, 0.20, 0.20, 0.10]
+                summary = (
+                    "Rebalanced sector_weights=[0.30, 0.20, 0.20, 0.20, 0.10] and lookahead_distance=1.2"
+                )
+                touched.append(su.CURRICULUM_CFG_PATH)
+                self._apply_curriculum_stage(
+                    {"sector_weights": w, "lookahead_distance": 1.2}
+                )
+            restart_cmd = self._build_start_cmd()
         elif "CORNER1" in f_up or "APEX_CLIFF" in f_up or "CLIFF" in f_up:
             trigs = self.state.get("apex_cliff_trigger_count", 0) + 1
             self.state["apex_cliff_trigger_count"] = trigs
@@ -282,27 +329,15 @@ class AutonomousSentinel:
                 summary = f"Persistent Apex Cliff (Attempt {trigs}): Warm-restarting"
                 self.state["apex_cliff_trigger_count"] = 0
                 debiased_ckpt_path = self._resolve_restart_checkpoint()
-                restart_cmd = (
-                    ["bash", START_SCRIPT, "--resume", debiased_ckpt_path]
-                    if debiased_ckpt_path
-                    else ["bash", START_SCRIPT]
-                )
+                restart_cmd = self._build_start_cmd(debiased_ckpt_path)
         elif "WALL_HUGGING" in f_up or "HUGGING" in f_up:
             summary = "Wall-hugging detected: Warm-restarting training cleanly"
             debiased_ckpt_path = self._resolve_restart_checkpoint()
-            restart_cmd = (
-                ["bash", START_SCRIPT, "--resume", debiased_ckpt_path]
-                if debiased_ckpt_path
-                else ["bash", START_SCRIPT]
-            )
+            restart_cmd = self._build_start_cmd(debiased_ckpt_path)
         elif "COLLAPSE" in f_up or "DIVERGENCE" in f_up:
             summary = "Policy Collapse detected: Warm-restarting training cleanly"
             debiased_ckpt_path = self._resolve_restart_checkpoint()
-            restart_cmd = (
-                ["bash", START_SCRIPT, "--resume", debiased_ckpt_path]
-                if debiased_ckpt_path
-                else ["bash", START_SCRIPT]
-            )
+            restart_cmd = self._build_start_cmd(debiased_ckpt_path)
 
         su.write_diagnosis_file(failure_type, summary, diagnostics, self.dry_run)
 
@@ -403,7 +438,7 @@ class AutonomousSentinel:
         save_state(self.state)
 
         self._spawn_detached_training(
-            ["bash", START_SCRIPT, "--resume", debiased_ckpt_path], wait_s=25.0
+            self._build_start_cmd(debiased_ckpt_path), wait_s=25.0
         )
         return passed, {
             "output": audit_output,
@@ -447,7 +482,12 @@ class AutonomousSentinel:
         for _, _, old_key in candidates[1:]:
             if old_key not in audited_list:
                 audited_list.append(old_key)
-        su.process_checkpoint_probe_and_tuning(target_ckpt, target_key, self.logger)
+        su.process_checkpoint_probe_and_tuning(
+            target_ckpt,
+            target_key,
+            self.logger,
+            tune_curriculum=not self._is_multi_branch_mode(),
+        )
         audited_list.append(target_key)
         save_state(self.state)
         return True
