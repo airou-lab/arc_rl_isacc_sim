@@ -6,7 +6,7 @@
 - **Task**: Task 2.1: Phase 02 Launch (--stage2 --phase2) with Stochastic Red/Green Signal Schedule & Safety Throttle Gate
 - **Next Todo**: 1) Monitor live Phase 02 training in tmux 'training' (launched from Stage 2 agent_50000.pt with lowest neutral bias -0.0321, delta_turn_steer=+0.2811, straight_token_span=+0.2040, critic_lr_diff=0.0). 2) Verify stop-bar compliance: ensure robot halts (v < 0.05 m/s) at stop bars during red signal (go_signal=0.0), holds randomized dwell [40, 150] steps (0.8s-3.0s), and smoothly departs upon green go signal (go_signal=1.0). 3) Probe Phase 02 checkpoints for brake shaping compliance and visual stop-line detection. 4) Prepare Phase 03 2-intersection adapter inside arcproLab/mdp/ for closed-loop arbitration with IntersectionNodeServer.
 - **Checkpoint Timestamp**: 2026-11-23T12:00:00.000000+00:00Z
-- **Git Commit**: PENDING_COMMIT
+- **Git Commit**: 2354388e2285a730e261fbb1ad1e3fe319b9d316
 
 ## Persistent State Data Sources
 - **Turn Actions Database**: `.cs/cs_turns.db`
