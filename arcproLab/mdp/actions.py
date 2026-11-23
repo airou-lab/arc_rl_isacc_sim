@@ -97,6 +97,7 @@ class GroupedJointActionCfg(_JOINT_ACTION_CFG_BASE):
     """Configuration for a grouped joint action term."""
 
     invert_right_joints: bool = False
+    enable_go_signal_gate: bool = True
 
     def __post_init__(self):
         if self.class_type is None:
@@ -126,6 +127,7 @@ class GroupedJointAction(ActionTerm):
         self._raw_actions = torch.zeros(
             self.num_envs, self.action_dim, device=self.device, dtype=torch.float32
         )
+        self._normalized_actions = torch.zeros_like(self._raw_actions)
         self._processed_actions = torch.zeros(
             self.num_envs, self._num_joints, device=self.device, dtype=torch.float32
         )
@@ -158,7 +160,7 @@ class GroupedJointAction(ActionTerm):
 
     @property
     def normalized_actions(self) -> torch.Tensor:
-        return self._raw_actions
+        return self._normalized_actions
 
     @property
     def processed_actions(self) -> torch.Tensor:
@@ -173,6 +175,47 @@ class GroupedJointAction(ActionTerm):
         )
         unscaled = (processed - self._offset) / safe_scale
         return torch.clamp(unscaled.mean(dim=-1, keepdim=True), min=-1.0, max=1.0)
+
+    def _apply_go_signal_gate(self) -> None:
+        self._normalized_actions[:] = self._raw_actions
+        if not getattr(self.cfg, "enable_go_signal_gate", True):
+            return
+        extras = getattr(self._env, "extras", None)
+        go_sig = extras.get("go_signal", None) if isinstance(extras, dict) else None
+        if isinstance(go_sig, torch.Tensor) and go_sig.numel() == self.num_envs:
+            is_go = (go_sig.to(device=self.device, dtype=torch.float32) > 0.5).view(
+                self.num_envs, 1
+            )
+            if not bool(is_go.all().item()):
+                self._processed_actions[:] = torch.where(
+                    is_go.expand_as(self._processed_actions),
+                    self._processed_actions,
+                    torch.zeros_like(self._processed_actions),
+                )
+                zero_norm = self.unscale_processed_actions(
+                    torch.zeros_like(self._processed_actions)
+                )
+                if zero_norm.shape == self._normalized_actions.shape:
+                    self._normalized_actions[:] = torch.where(
+                        is_go.expand_as(self._normalized_actions),
+                        self._normalized_actions,
+                        zero_norm,
+                    )
+                elif self._normalized_actions.shape[1] == 2:
+                    stopped_cmd = (
+                        torch.tensor(
+                            [0.0, 1.0],
+                            device=self.device,
+                            dtype=self._normalized_actions.dtype,
+                        )
+                        .view(1, 2)
+                        .expand_as(self._normalized_actions)
+                    )
+                    self._normalized_actions[:] = torch.where(
+                        is_go.expand_as(self._normalized_actions),
+                        self._normalized_actions,
+                        stopped_cmd,
+                    )
 
     def process_actions(self, actions: torch.Tensor):
         if hasattr(self.cfg, "clip") and self.cfg.clip is not None:
@@ -195,6 +238,8 @@ class GroupedJointAction(ActionTerm):
             and len(self._right_wheel_indices) > 0
         ):
             self._processed_actions[:, self._right_wheel_indices] *= -1.0
+
+        self._apply_go_signal_gate()
 
     def apply_actions(self):
         pass
@@ -445,6 +490,8 @@ class AckermannDifferentialVelocityAction(GroupedJointAction):
                 self._processed_actions[:, self._left_joint_indices] *= left_mult
                 self._processed_actions[:, self._right_joint_indices] *= right_mult
 
+        self._apply_go_signal_gate()
+
     def apply_actions(self):
         self._asset.set_joint_velocity_target(
             self._processed_actions, joint_ids=self._joint_ids
@@ -486,6 +533,7 @@ class CombinedDriveAction(GroupedJointAction):
         self._processed_actions[:] = self._offset + self._scale * drive.repeat(
             1, self._num_joints
         )
+        self._apply_go_signal_gate()
 
     def apply_actions(self):
         self._asset.set_joint_velocity_target(

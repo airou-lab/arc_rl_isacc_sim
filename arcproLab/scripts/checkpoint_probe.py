@@ -31,6 +31,7 @@ from arcproLab.agents.skrl_models import (  # noqa: E402
     TELEMETRY_DIM,
     TELEMETRY_MIRROR_SIGNS,
     ARCProActor,
+    ARCProCritic,
     synthesize_road_image,
 )
 
@@ -84,6 +85,7 @@ def evaluate_checkpoint(
     except TypeError:
         ckpt = torch.load(ckpt_path, map_location="cpu")
 
+    critic_sd = None
     if isinstance(ckpt, dict):
         if "policy" in ckpt:
             sd = ckpt["policy"]
@@ -91,6 +93,15 @@ def evaluate_checkpoint(
             sd = ckpt["models"]["policy"]
         else:
             sd = ckpt
+        if "value" in ckpt and isinstance(ckpt["value"], dict):
+            critic_sd = ckpt["value"]
+        elif (
+            "models" in ckpt
+            and isinstance(ckpt["models"], dict)
+            and "value" in ckpt["models"]
+            and isinstance(ckpt["models"]["value"], dict)
+        ):
+            critic_sd = ckpt["models"]["value"]
     else:
         sd = ckpt
 
@@ -131,6 +142,12 @@ def evaluate_checkpoint(
     tel_turn = build_masked_telemetry(
         turn_token=-1.0, go_signal=1.0, speed=0.50, lookahead_kappa=0.0
     )
+    tel_right_turn = build_masked_telemetry(
+        turn_token=1.0, go_signal=1.0, speed=0.50, lookahead_kappa=0.0
+    )
+    tel_stop = build_masked_telemetry(
+        turn_token=0.0, go_signal=0.0, speed=0.50, lookahead_kappa=0.0
+    )
     tel_corner = build_masked_telemetry(
         turn_token=-1.0, go_signal=1.0, speed=0.50, lookahead_kappa=0.25
     )
@@ -143,6 +160,9 @@ def evaluate_checkpoint(
     act_yw = _eval_actor_scene("yellow_L_white_R", tel_neutral, equivariant)
     act_wy = _eval_actor_scene("white_L_yellow_R", tel_neutral, equivariant)
     act_turn = _eval_actor_scene("left_turn", tel_turn, equivariant)
+    act_left_token_straight = _eval_actor_scene(neutral_scenario, tel_turn, equivariant)
+    act_right_token = _eval_actor_scene(neutral_scenario, tel_right_turn, equivariant)
+    act_stop = _eval_actor_scene(neutral_scenario, tel_stop, equivariant)
     act_corner = _eval_actor_scene("left_turn", tel_corner, equivariant)
     act_right_corner = _eval_actor_scene("right_turn", tel_right_corner, equivariant)
 
@@ -168,17 +188,24 @@ def evaluate_checkpoint(
         max_equiv_err = max(max_equiv_err, err)
 
     bias = float(act_neutral[0].item())
+    neutral_throt = float(act_neutral[1].item())
     turn_steer = float(act_turn[0].item())
     delta_steer = turn_steer - bias
     pre_brake = float(act_turn[1].item())
+    left_token_steer = float(act_left_token_straight[0].item())
+    right_token_steer = float(act_right_token[0].item())
+    straight_token_span = left_token_steer - right_token_steer
+    stop_steer = float(act_stop[0].item())
+    stop_throt = float(act_stop[1].item())
+    delta_stop_throt = stop_throt - neutral_throt
 
-    return {
+    result: Dict[str, Any] = {
         "checkpoint": os.path.basename(ckpt_path),
         "path": os.path.abspath(ckpt_path),
         "vision_mode": vision_mode,
         "equivariant": bool(equivariant),
         "mu_neutral_steer": round(bias, 4),
-        "mu_neutral_throt": round(float(act_neutral[1].item()), 4),
+        "mu_neutral_throt": round(neutral_throt, 4),
         "mu_centered_sym_steer": round(float(act_sym[0].item()), 4),
         "mu_centered_sym_throt": round(float(act_sym[1].item()), 4),
         "mu_yellow_l_white_r_steer": round(float(act_yw[0].item()), 4),
@@ -188,6 +215,11 @@ def evaluate_checkpoint(
         "mu_turn_steer": round(turn_steer, 4),
         "mu_turn_throt": round(pre_brake, 4),
         "delta_turn_steer": round(delta_steer, 4),
+        "mu_right_token_steer": round(right_token_steer, 4),
+        "straight_token_span": round(straight_token_span, 4),
+        "mu_stop_steer": round(stop_steer, 4),
+        "mu_stop_throt": round(stop_throt, 4),
+        "delta_stop_throt": round(delta_stop_throt, 4),
         "mu_corner_steer": round(float(act_corner[0].item()), 4),
         "mu_corner_throt": round(float(act_corner[1].item()), 4),
         "mu_right_turn_steer": round(float(act_right_corner[0].item()), 4),
@@ -199,6 +231,30 @@ def evaluate_checkpoint(
         "is_neutral": abs(bias) <= 0.02,
         "is_braking_in_turn": pre_brake < -0.30,
     }
+
+    if critic_sd is not None:
+        critic = ARCProCritic(
+            observation_space=obs_space,
+            action_space=act_space,
+            device="cpu",
+        )
+        critic.load_state_dict(critic_sd, strict=False)
+        critic.eval()
+        v_left = float(critic.compute({"states": tel_corner})[0].item())
+        v_right = float(critic.compute({"states": tel_corner * tel_signs})[0].item())
+        v_go = float(critic.compute({"states": tel_neutral})[0].item())
+        v_stop = float(critic.compute({"states": tel_stop})[0].item())
+        result.update(
+            {
+                "critic_v_left": round(v_left, 4),
+                "critic_v_right": round(v_right, 4),
+                "critic_lr_diff": round(abs(v_left - v_right), 6),
+                "critic_v_go": round(v_go, 4),
+                "critic_v_stop": round(v_stop, 4),
+            }
+        )
+
+    return result
 
 
 def main() -> None:
@@ -262,10 +318,25 @@ def main() -> None:
     print(
         f"  Turn Token -1.0 Steer:  {metrics['mu_turn_steer']:+.4f} (ΔSteer = {metrics['delta_turn_steer']:+.4f})"
     )
+    print(
+        f"  Turn Token +1.0 Steer:  {metrics['mu_right_token_steer']:+.4f} "
+        f"(Straight Span = {metrics['straight_token_span']:+.4f})"
+    )
     print(f"  Turn Token -1.0 Throt:  {metrics['mu_turn_throt']:+.4f} -> {brake_str}")
     print(
-        f"  Corner Turn+Curve:      Steer={metrics['mu_corner_steer']:+.4f}, Throt={metrics['mu_corner_throt']:+.4f}"
+        f"  Stop Signal 0.0:        Steer={metrics['mu_stop_steer']:+.4f}, "
+        f"Throt={metrics['mu_stop_throt']:+.4f} (ΔThrot = {metrics['delta_stop_throt']:+.4f})"
     )
+    print(
+        f"  Corner Turn+Curve L/R:  L=({metrics['mu_corner_steer']:+.4f}, {metrics['mu_corner_throt']:+.4f}), "
+        f"R=({metrics['mu_right_turn_steer']:+.4f}, {metrics['mu_right_turn_throt']:+.4f})"
+    )
+    if "critic_v_left" in metrics:
+        print(
+            f"  Critic Symmetry & Stop: V_L={metrics['critic_v_left']:+.4f}, "
+            f"V_R={metrics['critic_v_right']:+.4f} (|Δ|={metrics['critic_lr_diff']:.6f}), "
+            f"V_Go={metrics['critic_v_go']:+.4f}, V_Stop={metrics['critic_v_stop']:+.4f}"
+        )
     print(
         f"  Mirror Equiv Error:     {metrics['mirror_equiv_err']:.6f}"
     )

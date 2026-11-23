@@ -24,7 +24,7 @@
 ## Canonical Context & State
 
 - **Active state & next steps:** `RESUME HERE.md` + ClearSet SQLite DBs in `.cs/cs_turns.db` and `.cs/cs_codebase.db` (`cs`, `cs-sync`, `cs-gate`).
-- **Roadmap & active phase spec:** `.planning/ROADMAP.md` and `.planning/phases/M006-01-SPEC.md`.
+- **Roadmap & active phase specs:** `.planning/ROADMAP.md`, `.planning/phases/M006-01-SPEC.md`, `.planning/phases/M006-01B-SPEC.md`, and `.planning/phases/M006-02-SPEC.md`.
 - **RL failure-mode archaeology:** `.planning/reward_tuning_history.md` (consult before editing rewards, terminations, or curriculum spawns; verbatim Issues 1–120 archived in `archive/reward_tuning_history_full_issues_1_120.md`).
 - **Deep RL debugging runbook:** `.agents/skills/rl-deep-audit/SKILL.md` (6-gate forensic audit; telemetry table contract-checked by `tests/test_agent_doc_contracts.py`).
 - **Legacy directories (do not treat as active truth):** `archive/` (incl. `archive/legacy_gsd_202606_202609/` and `archive/legacy_planning_docs/`), `arcpro-rl-course/`, and `arcproLab/policy_stack/` (separate git submodule imported outside itself only by `arcproLab/mdp/go_signal_manager.py`).

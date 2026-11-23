@@ -53,12 +53,12 @@
   - **Gate 1 (`track_manager.py`):** Pre-materialized 3-branch `(3, 5000, 3)` waypoint & curvature tensor bank (`Left/-1.0`, `Straight/0.0`, `Right/+1.0`) with bit-exact M005 single-loop default (`randomize_turn_tokens=False`).
   - **Gate 2 (`track_topology.py`, `terminations.py`):** Token-gated spatial permeability (`in_branch_permeable_gate`, token-aware `in_off_cliff_east` & `in_wrong_lane_intersection`) without modifying `track_boundaries_1x.npz`.
   - **Gate 3 (`road_manager.py`, `rewards.py`, `events.py`):** Vectorized `RoadManager` mission-token FSM ordered before `TrackManager.compute_errors()`, curvature-sign-symmetric `lateral_error_reward`, and branch-switch re-anchoring in `waypoint_progress_reward`. Verified (`44/44` in `tests/test_multi_branch_gates.py`).
-- [/] **Phase 01b: Full 3-Loop Continuous Directed Road Graph & Stage 1/2 Curriculum (`Spec: .planning/phases/M006-01B-SPEC.md`)** *(ACTIVE)*
-  - Implemented 8-edge, 24-route continuous directed road graph (`track_graph.py`), O(1) intersection handoffs, tight `0.46 m` pre-turn `turn_token` window, `intersection_exit_bonus`, warm-start `log_std` unfreeze (`-0.5`), and Sentinel multi-branch guards (`61/61` CPU pytest passing).
-  - Stage 1 (`-1.0,0.0`, Left + Straight) warm-started from `agent_750000.pt` in `logs/ppo_skrl_rollback_clean-baseline_m006_3loop/`.
-- [ ] **Phase 02: Stop-Bar FSM & Visual Stop-Line Activation**
-  - Connect `arcproLab/mdp/go_signal_manager.py` (3-state `APPROACH` $\to$ `STOP` $\to$ `DEPART` FSM) with `VisualStopLineDetector`.
-  - Expose `go_signal` (0.0 / 1.0) into telemetry observation vector slot 1 and action throttle gating.
+- [/] **Phase 01b: Full 3-Loop Continuous Directed Road Graph & Stage 1/2 Curriculum (`Spec: .planning/phases/M006-01B-SPEC.md`)** *(ACTIVE — Stage 1 COMPLETE at `175k`, Stage 2 3-Branch ACTIVE)*
+  - Implemented 8-edge, 24-route continuous directed road graph (`track_graph.py`), O(1) intersection handoffs, branch-aware `pre_turn_lead = 65/45` `turn_token` window, unmasked `J55`/`J18` white corner curbs, `ARCProCritic` mirror canonicalization, `intersection_exit_bonus`, warm-start `log_std` unfreeze (`-0.5`), and Sentinel multi-branch guards.
+  - Stage 1 (`-1.0,0.0`, Left + Straight) reached `Ep_Len = 1,412` (`max = 1,850`) at `agent_175000.pt`; Stage 2 (`-1.0,0.0,1.0`) promoted in `logs/ppo_skrl_rollback_clean-baseline_m006_3loop/`.
+- [ ] **Phase 02: Stop-Bar FSM & Visual Stop-Line Activation (`Spec: .planning/phases/M006-02-SPEC.md`)** *(IMPLEMENTED & CPU-VERIFIED; READY FOR LAUNCH)*
+  - Connect `arcproLab/mdp/go_signal_manager.py` (3-state `APPROACH` $\to$ `STOP` $\to$ `DEPART` FSM with `_stopped_in_zone` latch and 8-arm RHD `in_stop_bar` / `in_stop_bar_approach` pre-gates) with pinhole-calibrated `VisualStopLineDetector` (`115°` HFOV, `15°` pitch).
+  - Expose `go_signal` (0.0 / 1.0) into telemetry observation vector slot 1, `actions.py` `_processed_actions` zero-velocity throttle gating, `red_light_stop_reward` / `green_light_departure_reward`, and `ARCProCritic` collapsed-variance healing (`obs_running_var[1]`).
   - Enforce zero-velocity dwell at transverse stop bars until green go signal is issued.
 - [ ] **Phase 03: Networked Intersection Node Server & Closed-Loop Compliance Gates**
   - Integrate `arcproLab/policy_stack/agent/intersection_node_server.py` and `intersection_topology.json`.

@@ -251,8 +251,20 @@ def main():
         if args_cli.reset_log_std is not None and hasattr(
             agent.policy, "log_std_parameter"
         ):
+            log_std_param = agent.policy.log_std_parameter
             with torch.no_grad():
-                agent.policy.log_std_parameter.data.fill_(float(args_cli.reset_log_std))
+                log_std_param.data.fill_(float(args_cli.reset_log_std))
+                for opt_name in ("policy_optimizer", "optimizer"):
+                    opt = getattr(agent, opt_name, None)
+                    if (
+                        opt is not None
+                        and hasattr(opt, "state")
+                        and log_std_param in opt.state
+                    ):
+                        p_state = opt.state[log_std_param]
+                        for k in ("exp_avg", "exp_avg_sq", "max_exp_avg_sq"):
+                            if k in p_state and isinstance(p_state[k], torch.Tensor):
+                                p_state[k].zero_()
             eff_std = torch.exp(agent.policy.get_log_std()).detach().cpu().tolist()
             print(
                 f"[Train] Explicitly reset policy.log_std_parameter -> {float(args_cli.reset_log_std):.2f} "

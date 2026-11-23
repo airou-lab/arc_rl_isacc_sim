@@ -50,6 +50,55 @@ parser.add_argument(
     default=False,
     help="Run hard-coded closed-loop Stanley expert controller to navigate through intersection and curves",
 )
+parser.add_argument(
+    "--multi_branch",
+    "--multi-branch",
+    dest="multi_branch",
+    action="store_true",
+    default=False,
+    help="Enable M006 3-loop multi-branch road graph mode",
+)
+parser.add_argument(
+    "--stage1",
+    "--stage-1",
+    dest="stage1",
+    action="store_true",
+    default=False,
+    help="Enable M006 Stage 1 multi-branch mode (allowed tokens: -1.0,0.0)",
+)
+parser.add_argument(
+    "--stage2",
+    "--stage-2",
+    dest="stage2",
+    action="store_true",
+    default=False,
+    help="Enable M006 Stage 2 multi-branch mode (allowed tokens: -1.0,0.0,1.0)",
+)
+parser.add_argument(
+    "--allowed_tokens",
+    "--allowed-tokens",
+    dest="allowed_tokens",
+    type=str,
+    default=None,
+    help="Comma-separated allowed turn tokens (e.g. '-1.0,0.0,1.0')",
+)
+parser.add_argument(
+    "--edge",
+    type=int,
+    default=None,
+    choices=[0, 1, 2, 3, 4, 5, 6, 7],
+    help="Force specific directed graph spawn edge (0..7) in multi-branch mode",
+)
+parser.add_argument(
+    "--enable_go_signal",
+    "--enable-go-signal",
+    "--go_signal",
+    "--go-signal",
+    dest="enable_go_signal",
+    action="store_true",
+    default=False,
+    help="Enable Phase 02 GoSignalManager stop-bar FSM (ARCPRO_ENABLE_GO_SIGNAL=1)",
+)
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
 app_launcher = AppLauncher(args_cli)
@@ -57,6 +106,25 @@ simulation_app = app_launcher.app
 
 import os  # noqa: E402
 import sys  # noqa: E402
+
+if args_cli.stage1:
+    os.environ["ARCPRO_THREE_LOOP_GRAPH"] = "1"
+    os.environ["ARCPRO_RANDOMIZE_TURN_TOKENS"] = "1"
+    os.environ["ARCPRO_ALLOWED_TOKENS"] = args_cli.allowed_tokens or "-1.0,0.0"
+elif (
+    args_cli.stage2
+    or args_cli.multi_branch
+    or args_cli.allowed_tokens
+    or args_cli.edge is not None
+):
+    os.environ["ARCPRO_THREE_LOOP_GRAPH"] = "1"
+    os.environ["ARCPRO_RANDOMIZE_TURN_TOKENS"] = "1"
+    if args_cli.allowed_tokens:
+        os.environ["ARCPRO_ALLOWED_TOKENS"] = args_cli.allowed_tokens
+if args_cli.edge is not None:
+    os.environ["ARCPRO_FORCE_EDGE"] = str(args_cli.edge)
+if args_cli.enable_go_signal:
+    os.environ["ARCPRO_ENABLE_GO_SIGNAL"] = "1"
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))

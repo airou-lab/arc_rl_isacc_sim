@@ -77,26 +77,61 @@ def get_active_branch() -> str:
         return "rollback/clean-baseline"
 
 
+def _latest_dir_mtime(d: str) -> float:
+    """Return the latest checkpoint or run directory mtime inside d (0.0 if none)."""
+    latest = 0.0
+    try:
+        for root, _, files in os.walk(d):
+            if "corrupted" in root:
+                continue
+            for f in files:
+                if (
+                    f.startswith("agent_") and f.endswith(".pt")
+                ) or f == "best_agent.pt":
+                    latest = max(latest, os.path.getmtime(os.path.join(root, f)))
+        if latest == 0.0:
+            for entry in os.scandir(d):
+                latest = max(latest, entry.stat().st_mtime)
+    except Exception:
+        pass
+    return latest
+
+
 def get_active_log_subdir(
     branch: Optional[str] = None, log_dir: Optional[str] = None
 ) -> str:
     """Resolve the active SKRL log subdirectory for the active git branch.
 
     Never falls back to stale legacy directories when on a feature/experiment branch.
-    Supports explicit `log_dir` or `ARCPRO_LOG_DIR` environment override.
+    Supports explicit `log_dir` or `ARCPRO_LOG_DIR` environment override, and resolves
+    `_m006_3loop` multi-branch directories by env vars or most recent checkpoint mtime.
     """
     override = log_dir or os.environ.get("ARCPRO_LOG_DIR", "")
     if override:
         return os.path.abspath(override)
     tag = (branch or get_active_branch()).replace("/", "_")
     prefix = "ppo_skrl_"
-    branch_dir = os.path.join(WORKSPACE_ROOT, "logs", f"{prefix}{tag}")
+    logs_dir = os.path.join(WORKSPACE_ROOT, "logs")
+    branch_dir = os.path.join(logs_dir, f"{prefix}{tag}")
+    m006_dir = os.path.join(logs_dir, f"{prefix}{tag}_m006_3loop")
+    is_multi_branch = any(
+        os.environ.get(k, "").strip().lower() in ("1", "true", "yes")
+        for k in ("ARCPRO_THREE_LOOP_GRAPH", "ARCPRO_RANDOMIZE_TURN_TOKENS")
+    )
+    if is_multi_branch and os.path.isdir(m006_dir):
+        return m006_dir
+    if os.path.isdir(m006_dir) and os.path.isdir(branch_dir):
+        if _latest_dir_mtime(m006_dir) > _latest_dir_mtime(branch_dir):
+            return m006_dir
+        return branch_dir
+    if os.path.isdir(m006_dir):
+        return m006_dir
     if os.path.isdir(branch_dir):
         return branch_dir
-    skrl_dir = os.path.join(WORKSPACE_ROOT, "logs", "skrl", "arcpro_car")
+    skrl_dir = os.path.join(logs_dir, "skrl", "arcpro_car")
     if os.path.isdir(skrl_dir):
         return skrl_dir
-    return branch_dir
+    return m006_dir if is_multi_branch else branch_dir
 
 
 def format_checkpoint_key(ckpt_path: str) -> str:
@@ -461,13 +496,17 @@ def process_checkpoint_probe_and_tuning(
 
     bias = res["mu_neutral_steer"]
     t_steer = res["mu_turn_steer"]
+    r_steer = res.get("mu_right_turn_steer", 0.0)
     d_steer = res["delta_turn_steer"]
     brake = res["mu_turn_throt"]
+    stop_throt = res.get("mu_stop_throt", None)
     sig = res["sigma_steer"]
     status_tag = "🏆 TARGET MET" if res["is_neutral"] else "⚠️ ACTIVE BIAS"
+    stop_str = f" | Stop Throt: {stop_throt:+.4f}" if stop_throt is not None else ""
     logger.info(
         f"[Probe] {ckpt_key} | Neutral Steer: {bias:+.4f} ({status_tag}) | "
-        f"Turn Steer: {t_steer:+.4f} (Δ={d_steer:+.4f}) | Pre-Brake: {brake:+.4f} | σ_steer: {sig:.4f}"
+        f"Turn Steer L/R: {t_steer:+.4f}/{r_steer:+.4f} (Δ={d_steer:+.4f}) | "
+        f"Pre-Brake: {brake:+.4f}{stop_str} | σ_steer: {sig:.4f}"
     )
 
     if auto_debias and abs(bias) > 0.05:

@@ -144,9 +144,13 @@ def white_line_contact(
     # Permeability is granted to transverse painted white stop bars and active 4-way junction crossings.
     if graph_mode_active:
         jct_zone = in_four_way_junction(x, y)
-        permeable_white_mask = in_stop_bar(x, y, dist_g) | jct_zone
+        # Stop bars at J55/J18 are in `gate` (dist_g), NOT `white` (dist_w), and all 24 routes
+        # maintain min(dist_w) >= 0.202m > 0.170m inside J55/J18. Keep `white` active inside
+        # J55/J18 so Stage 2 Right-turn outer white corner curbs terminate on contact!
+        permeable_white_mask = in_stop_bar(x, y, dist_g) & (~jct_zone)
         off_cliff_east = torch.zeros_like(is_corner)
-        wrong_lane = torch.zeros_like(is_corner)
+        # Universal RHD oncoming-lane check outside 4-way junction interior (symmetric to off_road_shoulder):
+        wrong_lane = (~jct_zone) & (lat_err > -OFF_ROAD_SHOULDER_LAT_ERR) & (dist_w > 0.15)
         inter_box = jct_zone
     else:
         permeable_white_mask = in_branch_permeable_gate(

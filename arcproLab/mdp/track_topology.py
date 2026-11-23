@@ -206,21 +206,44 @@ def in_any_corner(x: Any, y: Any) -> torch.Tensor:
 
 
 def in_stop_bar(x: Any, y: Any, dist_g: Any) -> torch.Tensor:
-    """Transverse painted white stop bar zone at Leg 2 intersection entry."""
+    """Transverse painted white stop bar zone at Leg 2 (C2) and 4-way junctions (J55, J18)."""
     tx, ty, tg = _prepare_xyg(x, y, dist_g)
-    return (tg < 0.60) & (tx >= -6.50) & (tx <= -4.50) & (ty >= -7.50) & (ty <= -6.50)
+    c2_bar = (tg < 0.60) & (tx >= -6.50) & (tx <= -4.50) & (ty >= -7.50) & (ty <= -6.50)
+    jct_bar = (tg < 0.80) & (in_junction_55_box(tx, ty) | in_junction_18_box(tx, ty))
+    return c2_bar | jct_bar
+
+
+def in_stop_bar_approach(x: Any, y: Any, dist_g: Any = None) -> torch.Tensor:
+    """Canonical RHD stop-bar approach pre-gate across J55 (4 arms), J18 (4 arms), and C2 stop bar."""
+    if dist_g is None:
+        tx, ty = _prepare_xy(x, y)
+        tg = torch.zeros_like(tx)
+    else:
+        tx, ty, tg = _prepare_xyg(x, y, dist_g)
+    j55_n = (tx >= -16.50) & (tx <= -15.97) & (ty >= -6.30) & (ty <= -4.80)
+    j55_e = (tx >= -15.40) & (tx <= -13.90) & (ty >= -6.88) & (ty <= -6.35)
+    j55_w = (tx >= -18.05) & (tx <= -16.55) & (ty >= -7.40) & (ty <= -6.88)
+    j55_s = (tx >= -15.97) & (tx <= -15.45) & (ty >= -8.95) & (ty <= -7.45)
+    j18_s = (tx >= -15.97) & (tx <= -15.45) & (ty >= 4.80) & (ty <= 6.30)
+    j18_e = (tx >= -15.40) & (tx <= -13.90) & (ty >= 6.88) & (ty <= 7.40)
+    j18_w = (tx >= -18.05) & (tx <= -16.55) & (ty >= 6.35) & (ty <= 6.88)
+    j18_n = (tx >= -16.50) & (tx <= -15.97) & (ty >= 7.45) & (ty <= 8.95)
+    rhd_arms = (
+        j55_n | j55_e | j55_w | j55_s | j18_s | j18_e | j18_w | j18_n
+    ) & (tg <= 1.25)
+    return in_stop_bar(tx, ty, tg) | rhd_arms
 
 
 def in_junction_55_box(x: Any, y: Any) -> torch.Tensor:
     """South-West 4-way intersection envelope (junction_55 at (-15.9710, -6.8750), Corner 1)."""
     tx, ty = _prepare_xy(x, y)
-    return (tx >= -17.50) & (tx <= -14.80) & (ty >= -8.50) & (ty <= -5.50)
+    return (tx >= -17.50) & (tx <= -14.45) & (ty >= -8.50) & (ty <= -5.50)
 
 
 def in_junction_18_box(x: Any, y: Any) -> torch.Tensor:
     """North-West 4-way intersection envelope (junction_18 at (-15.9694, +6.8750), Corner 4)."""
     tx, ty = _prepare_xy(x, y)
-    return (tx >= -17.50) & (tx <= -14.80) & (ty >= 5.50) & (ty <= 8.50)
+    return (tx >= -17.50) & (tx <= -14.45) & (ty >= 5.50) & (ty <= 8.50)
 
 
 def in_four_way_junction(x: Any, y: Any) -> torch.Tensor:
@@ -287,10 +310,10 @@ def in_branch_permeable_gate(
 
     Yellow median lines remain strictly non-permeable everywhere.
     In default single-loop mode (multi_branch_active=False or turn_token=-1.0), reduces
-    identically to `in_stop_bar(x, y, dist_g)`.
+    identically to the C2 stop bar (`(tg < 0.60) & (tx >= -6.50) & (tx <= -4.50) & (ty >= -7.50) & (ty <= -6.50)`).
     """
     tx, ty, tg = _prepare_xyg(x, y, dist_g)
-    base_stop_bar = in_stop_bar(tx, ty, tg)
+    base_stop_bar = (tg < 0.60) & (tx >= -6.50) & (tx <= -4.50) & (ty >= -7.50) & (ty <= -6.50)
     if turn_token is None and not multi_branch_active:
         return base_stop_bar
     is_non_left, _ = _prepare_token_mask(
@@ -509,7 +532,60 @@ def compute_step_road_state(
         from arcproLab.mdp.curriculum_config import get_lookahead_distance
         from arcproLab.mdp.track_manager import get_track_manager
 
-    # 1. RoadManager turn_token & multi-branch/3-loop graph routing update (runs BEFORE TrackManager geometry)
+    tm = get_track_manager(device=device)
+    dist_y, dist_w, dist_g = tm.compute_marker_distances(local_pos)
+
+    # 1. GoSignalManager update (runs deterministically BEFORE RoadManager, terminations & rewards,
+    # and at most once per physics step counter so post-reset cache refreshes do not double-step dwell)
+    try:
+        try:
+            from mdp.go_signal_manager import get_go_signal_manager
+        except ImportError:
+            from arcproLab.mdp.go_signal_manager import get_go_signal_manager
+
+        mgr = get_go_signal_manager(num_envs=num_envs, device=device)
+        is_mgr_enabled = mgr.is_enabled() if hasattr(mgr, "is_enabled") else True
+        should_step_go = (
+            step_counter is None
+            or env.extras.get("_go_signal_updated_step", None) != step_counter
+        )
+        if should_step_go and is_mgr_enabled:
+            camera = (
+                env.scene.get("tiled_camera")
+                if hasattr(env.scene, "get")
+                else None
+            )
+            if camera is None:
+                try:
+                    camera = env.scene["tiled_camera"]
+                except Exception:
+                    camera = None
+            images = None
+            if (
+                camera is not None
+                and hasattr(camera, "data")
+                and isinstance(getattr(camera.data, "output", None), dict)
+                and "rgb" in camera.data.output
+            ):
+                images = camera.data.output["rgb"]
+            active_mask = in_stop_bar_approach(local_pos[:, 0], local_pos[:, 1], dist_g)
+            try:
+                go_signal = mgr.update(images, active_mask=active_mask).clone()
+            except TypeError:
+                go_signal = mgr.update(images).clone()
+            if step_counter is not None:
+                env.extras["_go_signal_updated_step"] = step_counter
+        else:
+            if not is_mgr_enabled and hasattr(mgr, "go_signal") and isinstance(mgr.go_signal, torch.Tensor):
+                mgr.go_signal.fill_(1.0)
+            go_signal = mgr.go_signal.clone()
+    except Exception:
+        go_signal = env.extras.get(
+            "go_signal", torch.ones(num_envs, device=device, dtype=torch.float32)
+        )
+    env.extras["go_signal"] = go_signal
+
+    # 2. RoadManager turn_token & multi-branch/3-loop graph routing update (runs BEFORE TrackManager geometry)
     active_branch_ids = None
     active_route_ids = None
     current_edge_ids = None
@@ -552,8 +628,7 @@ def compute_step_road_state(
             torch.zeros(num_envs, device=device, dtype=torch.float32),
         )
 
-    # 2. TrackManager geometry & marker distances (bound to active_route_ids or active_branch_ids)
-    tm = get_track_manager(device=device)
+    # 3. TrackManager geometry (bound to active_route_ids or active_branch_ids)
     if graph_mode_active and active_route_ids is not None:
         lat_err, raw_head_err, kappa = tm.compute_errors(
             local_pos, yaw, route_ids=active_route_ids
@@ -610,8 +685,6 @@ def compute_step_road_state(
     )
     lat_err = torch.where(is_reverse, -lat_err, lat_err)
 
-    dist_y, dist_w, dist_g = tm.compute_marker_distances(local_pos)
-
     if graph_mode_active and active_route_ids is not None:
         lookahead_kappa = tm.get_lookahead_curvature(
             lookahead_distance=get_lookahead_distance(),
@@ -630,48 +703,6 @@ def compute_step_road_state(
         ).to(device=device, dtype=torch.float32)
 
     goal_dist = torch.zeros(num_envs, device=device, dtype=torch.float32)
-
-    # 3. GoSignalManager update (runs deterministically BEFORE terminations & rewards,
-    # and at most once per physics step counter so post-reset cache refreshes do not double-step dwell)
-    try:
-        try:
-            from mdp.go_signal_manager import get_go_signal_manager
-        except ImportError:
-            from arcproLab.mdp.go_signal_manager import get_go_signal_manager
-
-        mgr = get_go_signal_manager(num_envs=num_envs, device=device)
-        should_step_go = (
-            step_counter is None
-            or env.extras.get("_go_signal_updated_step", None) != step_counter
-        )
-        if should_step_go:
-            camera = (
-                env.scene.get("tiled_camera")
-                if hasattr(env.scene, "get")
-                else None
-            )
-            if camera is None:
-                try:
-                    camera = env.scene["tiled_camera"]
-                except Exception:
-                    camera = None
-            images = None
-            if (
-                camera is not None
-                and hasattr(camera, "data")
-                and isinstance(getattr(camera.data, "output", None), dict)
-                and "rgb" in camera.data.output
-            ):
-                images = camera.data.output["rgb"]
-            go_signal = mgr.update(images).clone()
-            if step_counter is not None:
-                env.extras["_go_signal_updated_step"] = step_counter
-        else:
-            go_signal = mgr.go_signal.clone()
-    except Exception:
-        go_signal = env.extras.get(
-            "go_signal", torch.ones(num_envs, device=device, dtype=torch.float32)
-        )
 
     resolved_branch_ids = (
         active_branch_ids
@@ -786,6 +817,7 @@ __all__ = [
     "in_c4_turn",
     "in_any_corner",
     "in_stop_bar",
+    "in_stop_bar_approach",
     "in_junction_55_box",
     "in_junction_18_box",
     "in_four_way_junction",

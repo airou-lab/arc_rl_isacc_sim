@@ -109,7 +109,7 @@ Always verify these exact indices against `arcproLab/mdp/track_topology.py` (`TE
 - **How Flash Must Debug It**:
   1. Inspect candidate checkpoints (`torch.load(ckpt_path, map_location="cpu")` or `./venv/bin/python arcproLab/scripts/checkpoint_probe.py <ckpt> --equivariant --json`):
      - Check optimizer step count: `ckpt["optimizer"]["state"][0]["step"]` (or decoupled actor/critic optimizers).
-     - Check Critic input column L2 norms: `ckpt["critic"]["critic_head.0.weight"].norm(dim=0)` (slots `0..11`).
+     - Check Critic input column L2 norms & running variance: `ckpt["value"]["critic_head.0.weight"].norm(dim=0)` (slots `0..11`) and `ckpt["value"]["obs_running_var"]` (verify bounded command/gate slots `0..2` have not collapsed to `1e-4` on newly activated curriculum features such as `go_signal`).
      - Check Actor telemetry column L2 norms: `ckpt["policy"]["policy_head.0.weight"][:, 64:76].norm(dim=0)` (especially index `64` = `turn_token`, index `65` = `go_signal`, and index `74` = `lookahead_kappa`; masked slots `[69, 70, 72, 73, 75]` should remain inactive).
   2. **Mandatory `--fresh` Rule**: You MUST reject rollback and start fresh (`./start_tmux_training.sh --fresh`) if the checkpoint lineage was trained while:
      - `states` and `next_states` were aliased in replay memory (`Gate 1` failure), OR

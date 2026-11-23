@@ -8,13 +8,15 @@ if [ -n "$TMUX" ] && [ "${RUNNING_DETACHED:-0}" != "1" ]; then
     fi
 fi
 
-# Parse CLI flags: --fresh, --resume <ckpt>, --warm_start <ckpt>, --multi_branch/--stage1/--stage2, --allowed_tokens <csv>, --vision_mode {rgb,yuv}
+# Parse CLI flags: --fresh, --resume <ckpt>, --warm_start <ckpt>, --reset_log_std <val>, --multi_branch/--stage1/--stage2, --allowed_tokens <csv>, --go_signal/--phase2, --vision_mode {rgb,yuv}
 FRESH_START=0
 EXPLICIT_CKPT=""
 WARM_START_CKPT=""
+RESET_LOG_STD=""
 VISION_MODE="rgb"
 MULTI_BRANCH=0
 ALLOWED_TOKENS="-1.0,0.0,1.0"
+ENABLE_GO_SIGNAL="${ARCPRO_ENABLE_GO_SIGNAL:-0}"
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -51,6 +53,19 @@ while [ $# -gt 0 ]; do
                 exit 1
             fi
             ;;
+        --reset_log_std|--reset-log-std)
+            if [ -n "${2:-}" ]; then
+                RESET_LOG_STD="$2"
+                shift 2
+            else
+                echo "Error: --reset_log_std requires a numeric value (e.g. -0.5)." >&2
+                exit 1
+            fi
+            ;;
+        --go_signal|--go-signal|--enable_go_signal|--enable-go-signal|--phase2|--phase-2)
+            ENABLE_GO_SIGNAL=1
+            shift
+            ;;
         --resume)
             if [ -n "${2:-}" ]; then
                 EXPLICIT_CKPT="$2"
@@ -68,6 +83,10 @@ while [ $# -gt 0 ]; do
                 echo "Error: --vision_mode requires 'rgb' or 'yuv'." >&2
                 exit 1
             fi
+            ;;
+        -*)
+            echo "Error: Unknown option '$1'" >&2
+            exit 1
             ;;
         *)
             EXPLICIT_CKPT="$1"
@@ -146,8 +165,15 @@ if [ "$MULTI_BRANCH" = "1" ]; then
     ENV_EXPORTS="$ENV_EXPORTS export ARCPRO_RANDOMIZE_TURN_TOKENS=1; export ARCPRO_THREE_LOOP_GRAPH=1; export ARCPRO_ALLOWED_TOKENS=\"$ALLOWED_TOKENS\";"
     SENTINEL_ENV="ARCPRO_RANDOMIZE_TURN_TOKENS=1 ARCPRO_THREE_LOOP_GRAPH=1 ARCPRO_ALLOWED_TOKENS=\"$ALLOWED_TOKENS\" "
 fi
+if [ "$ENABLE_GO_SIGNAL" = "1" ]; then
+    ENV_EXPORTS="$ENV_EXPORTS export ARCPRO_ENABLE_GO_SIGNAL=1;"
+    SENTINEL_ENV="${SENTINEL_ENV}ARCPRO_ENABLE_GO_SIGNAL=1 "
+fi
 if [ -n "$WARM_START_CKPT" ]; then
     SENTINEL_ENV="${SENTINEL_ENV}ARCPRO_WARM_START_CKPT=\"$WARM_START_CKPT\" "
+fi
+if [ -n "$RESET_LOG_STD" ]; then
+    SENTINEL_ENV="${SENTINEL_ENV}ARCPRO_RESET_LOG_STD=\"$RESET_LOG_STD\" "
 fi
 
 TRAIN_FLAGS="--vision_mode $VISION_MODE"
@@ -162,6 +188,9 @@ elif [ -n "$LATEST_CKPT" ]; then
     TRAIN_FLAGS="$TRAIN_FLAGS --resume $LATEST_CKPT"
     echo "Resuming training from checkpoint: $LATEST_CKPT (vision_mode=$VISION_MODE)"
 fi
+if [ -n "$RESET_LOG_STD" ]; then
+    TRAIN_FLAGS="$TRAIN_FLAGS --reset_log_std $RESET_LOG_STD"
+fi
 
 # Pane 0: Start the actual training, pipe output to tee so it logs AND shows on screen
 tmux send-keys -t training:0.0 "$ENV_EXPORTS /home/arika/IsaacLab/isaaclab.sh -p arcproLab/scripts/train_skrl.py --num_envs 48 --headless --enable_cameras --total_timesteps 5000000 $TRAIN_FLAGS 2>&1 | tee $LOG_FILE; echo 'Training process finished with exit code '\$?; bash" C-m
@@ -170,5 +199,5 @@ tmux send-keys -t training:0.0 "$ENV_EXPORTS /home/arika/IsaacLab/isaaclab.sh -p
 tmux split-window -t training:0 -v
 tmux send-keys -t training:0.1 "sleep 20 && ${SENTINEL_ENV}./venv/bin/python arcproLab/scripts/autonomous_sentinel.py --daemon --interval 30.0 --log-dir $LOG_SUBDIR --log-file $LOG_FILE" C-m
 
-echo "Started 48-env SKRL training (vision_mode=$VISION_MODE, multi_branch=$MULTI_BRANCH, log_dir=$LOG_SUBDIR) + autonomous sentinel in tmux."
+echo "Started 48-env SKRL training (vision_mode=$VISION_MODE, multi_branch=$MULTI_BRANCH, go_signal=$ENABLE_GO_SIGNAL, log_dir=$LOG_SUBDIR) + autonomous sentinel in tmux."
 echo "Run 'tmux attach -t training' to view it live!"

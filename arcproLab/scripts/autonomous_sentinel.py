@@ -60,13 +60,22 @@ class AutonomousSentinel:
         return False
 
     def _build_start_cmd(self, resume_ckpt: str = "") -> List[str]:
-        """Build start_tmux_training.sh restart command preserving M006 multi-branch & warm-start flags."""
+        """Build start_tmux_training.sh restart command preserving M006 multi-branch, go-signal & warm-start flags."""
         cmd = ["bash", START_SCRIPT]
         if self._is_multi_branch_mode():
             allowed = os.environ.get("ARCPRO_ALLOWED_TOKENS", "-1.0,0.0,1.0").strip()
             cmd.extend(
                 ["--multi_branch", "--allowed_tokens", allowed or "-1.0,0.0,1.0"]
             )
+        if os.environ.get("ARCPRO_ENABLE_GO_SIGNAL", "0").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+        ):
+            cmd.append("--enable_go_signal")
+        reset_log_std = os.environ.get("ARCPRO_RESET_LOG_STD", "").strip()
+        if reset_log_std:
+            cmd.extend(["--reset_log_std", reset_log_std])
         if resume_ckpt:
             cmd.extend(["--resume", resume_ckpt])
         elif self._is_multi_branch_mode():
@@ -405,7 +414,7 @@ class AutonomousSentinel:
             "--steps",
             str(steps),
         ]
-        if auto_heal:
+        if auto_heal and not self._is_multi_branch_mode():
             cmd.append("--auto_heal")
 
         self.logger.info(f"Executing auditor: {' '.join(cmd)}")

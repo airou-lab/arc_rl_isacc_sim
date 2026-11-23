@@ -497,7 +497,9 @@ class RoadManager:
             )
         self.randomize_missions(mask)
 
-    def _update_graph_mode(self, local_pos: torch.Tensor) -> None:
+    def _update_graph_mode(
+        self, local_pos: torch.Tensor, go_signal: torch.Tensor | None = None
+    ) -> None:
         """Continuous 3-Loop Graph FSM across J55 & J18 (8 directed edges, 24 C1 routes)."""
         try:
             from mdp.track_manager import get_track_manager
@@ -522,7 +524,16 @@ class RoadManager:
         ):
             aligned = tm_routes == self.active_route_ids
             handoff_thresh = graph.route_handoff_idx[self.active_route_ids]
-            handoff_mask = aligned & (wp_idx >= handoff_thresh)
+            r_max = graph.route_lengths[self.active_route_ids] - 1
+            safe_wp_idx = torch.minimum(torch.clamp(wp_idx, min=0), r_max)
+            closest_wp = graph.route_waypoints[self.active_route_ids, safe_wp_idx]
+            wp_to_robot = local_pos[:, :2] - closest_wp[:, :2]
+            wp_yaw = closest_wp[:, 2]
+            normal_x, normal_y = torch.sin(wp_yaw), -torch.cos(wp_yaw)
+            lat_err = wp_to_robot[:, 0] * normal_x + wp_to_robot[:, 1] * normal_y
+            handoff_mask = (
+                aligned & (wp_idx >= handoff_thresh) & (torch.abs(lat_err) <= 0.25)
+            )
 
         if handoff_mask.any():
             next_edges = graph.route_next_edge[self.active_route_ids]
@@ -559,9 +570,30 @@ class RoadManager:
             aligned_now = (tm_routes == self.active_route_ids) & (~handoff_mask)
             edge_end = graph.route_edge_end_idx[self.active_route_ids]
             conn_end = graph.route_connector_end_idx[self.active_route_ids]
-            # Tight pre-turn corridor: 0.46m (~45 WPs) before edge_end (~0.46m Right / ~0.76m Left pre-arc lead)
-            # through 0.15m past connector exit, preventing premature double-yellow chute turn-in (Issue 119).
-            near_dest_jct = aligned_now & (wp_idx >= (edge_end - 45)) & (wp_idx <= (conn_end + 15))
+            is_right_branch = self.active_branch_ids == 2
+            if (
+                go_signal is not None
+                and isinstance(go_signal, torch.Tensor)
+                and go_signal.numel() == self.num_envs
+            ):
+                is_red_hold = (
+                    go_signal.to(device=self.device, dtype=torch.float32).view(-1)
+                    <= 0.5
+                )
+            else:
+                is_red_hold = torch.zeros(
+                    self.num_envs, dtype=torch.bool, device=self.device
+                )
+            pre_turn_lead = torch.where(
+                is_right_branch | is_red_hold,
+                torch.full_like(edge_end, 65),
+                torch.full_like(edge_end, 45),
+            )
+            near_dest_jct = (
+                aligned_now
+                & (wp_idx >= (edge_end - pre_turn_lead))
+                & (wp_idx <= (conn_end + 15))
+            )
             fallback_box = (~aligned_now) & (~handoff_mask) & in_jct_box
             in_inter_cmd = near_dest_jct | fallback_box
         else:
@@ -591,7 +623,12 @@ class RoadManager:
             local_pos = robot.data.root_pos_w[:, :2] - env_origins[:, :2]
 
             if self.is_graph_mode_active():
-                self._update_graph_mode(local_pos)
+                go_sig = (
+                    env.extras.get("go_signal")
+                    if hasattr(env, "extras") and isinstance(env.extras, dict)
+                    else None
+                )
+                self._update_graph_mode(local_pos, go_signal=go_sig)
             elif not self.is_multi_branch_active():
                 tokens = torch.zeros(
                     (self.num_envs, self.num_agents), device=self.device

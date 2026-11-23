@@ -310,6 +310,24 @@ def main() -> int:
     parser.add_argument("--min_yellow_thresh", type=float, default=2.5)
     parser.add_argument("--min_white_thresh", type=float, default=3.5)
     parser.add_argument("--min_avg_speed", type=float, default=0.15)
+    parser.add_argument(
+        "--multi_branch",
+        "--multi-branch",
+        dest="multi_branch",
+        action="store_true",
+        default=False,
+        help="Run audit in M006 3-loop multi-branch road graph mode instead of single-loop mode",
+    )
+    parser.add_argument(
+        "--enable_go_signal",
+        "--enable-go-signal",
+        "--go_signal",
+        "--go-signal",
+        dest="enable_go_signal",
+        action="store_true",
+        default=False,
+        help="Enable Phase 02 GoSignalManager stop-bar FSM during audit",
+    )
 
     AppLauncher.add_app_launcher_args(parser)
     args_cli = parser.parse_args()
@@ -341,9 +359,17 @@ def main() -> int:
             f"Auto-Heal: {args_cli.auto_heal}\n{'=' * 80}"
         )
 
-        # 5-sector M005 regression audit must always run in canonical single-loop mode
-        os.environ["ARCPRO_THREE_LOOP_GRAPH"] = "0"
-        os.environ["ARCPRO_RANDOMIZE_TURN_TOKENS"] = "0"
+        if args_cli.multi_branch or os.environ.get(
+            "ARCPRO_THREE_LOOP_GRAPH", ""
+        ).strip().lower() in ("1", "true", "yes"):
+            os.environ["ARCPRO_THREE_LOOP_GRAPH"] = "1"
+            os.environ["ARCPRO_RANDOMIZE_TURN_TOKENS"] = "1"
+        else:
+            # 5-sector M005 regression audit runs in canonical single-loop mode by default
+            os.environ["ARCPRO_THREE_LOOP_GRAPH"] = "0"
+            os.environ["ARCPRO_RANDOMIZE_TURN_TOKENS"] = "0"
+        if args_cli.enable_go_signal:
+            os.environ["ARCPRO_ENABLE_GO_SIGNAL"] = "1"
 
         env_cfg = ARCProEnvCfg()
         env_cfg.scene.num_envs = 1

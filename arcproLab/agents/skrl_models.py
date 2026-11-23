@@ -743,6 +743,35 @@ class ARCProCritic(DeterministicMixin, Model):
             torch.tensor(1.0, dtype=torch.float32, device=self.device),
             persistent=True,
         )
+        self.register_buffer(
+            "telemetry_mirror_signs",
+            torch.tensor(
+                TELEMETRY_MIRROR_SIGNS, dtype=torch.float32, device=self.device
+            ),
+            persistent=False,
+        )
+        self.register_buffer(
+            "_min_obs_var",
+            torch.tensor(
+                [
+                    0.25,
+                    1.0,
+                    1.0,
+                    1e-4,
+                    1e-4,
+                    1e-4,
+                    1e-4,
+                    1e-4,
+                    1e-4,
+                    1e-4,
+                    1e-4,
+                    1e-4,
+                ],
+                dtype=torch.float32,
+                device=self.device,
+            ),
+            persistent=False,
+        )
 
         for m in self.critic_head:
             if isinstance(m, nn.Linear):
@@ -767,7 +796,10 @@ class ARCProCritic(DeterministicMixin, Model):
         unexpected_keys: list[str],
         error_msgs: list[str],
     ) -> None:
-        """Preserve default running telemetry stats when loading legacy checkpoints without them."""
+        """Preserve default running telemetry stats when loading legacy checkpoints without them,
+        and zero untrained Kaiming weights on newly activated curriculum slots (go_signal, goal_dist)
+        whose running variance previously collapsed to <= 1.5e-4.
+        """
         legacy_stat_defaults = {
             f"{prefix}obs_running_mean": (self.obs_running_mean, 0.0),
             f"{prefix}obs_running_var": (self.obs_running_var, 1.0),
@@ -795,6 +827,23 @@ class ARCProCritic(DeterministicMixin, Model):
                 for key in missing_stat_keys:
                     buf, fill_val = legacy_stat_defaults[key]
                     buf.fill_(fill_val)
+        w_key = f"{prefix}critic_head.0.weight"
+        with torch.no_grad():
+            for slot in (1, 2):
+                if (
+                    self.obs_running_var.numel() > slot
+                    and float(self.obs_running_var[slot].item()) <= 1.5e-4
+                ):
+                    if w_key in state_dict and state_dict[w_key].shape[1] > slot:
+                        w_cloned = state_dict[w_key].clone()
+                        w_cloned[:, slot].zero_()
+                        state_dict[w_key] = w_cloned
+                    if (
+                        isinstance(self.critic_head[0], nn.Linear)
+                        and self.critic_head[0].weight.shape[1] > slot
+                    ):
+                        self.critic_head[0].weight.data[:, slot].zero_()
+                    self.obs_running_var.data[slot] = 1.0
 
     def _extract_raw_telemetry(self, state: Any) -> torch.Tensor:
         if isinstance(state, dict):
@@ -821,10 +870,21 @@ class ARCProCritic(DeterministicMixin, Model):
             out[:, 11] = torch.asinh(out[:, 11] / 10.0)
         return out
 
+    def _canonicalize_telemetry(self, vec: torch.Tensor) -> torch.Tensor:
+        """Compress odometer slot 11 and canonicalize Right-turn states (turn_token > 0) into the Left-turn mirror frame."""
+        out = self.transform_telemetry(vec)
+        if out.shape[-1] >= TELEMETRY_DIM:
+            tel_signs = self.telemetry_mirror_signs.to(
+                device=out.device, dtype=out.dtype
+            )
+            is_right = out[:, 0:1] > 0.0
+            out = torch.where(is_right, out * tel_signs.unsqueeze(0), out)
+        return out
+
     @torch.no_grad()
     def update_telemetry_stats(self, state: torch.Tensor) -> None:
-        """Update running mean and variance of the transformed 12D Critic telemetry."""
-        vec = self.transform_telemetry(self._extract_raw_telemetry(state)).to(
+        """Update running mean and variance of the canonicalized 12D Critic telemetry."""
+        vec = self._canonicalize_telemetry(self._extract_raw_telemetry(state)).to(
             device=self.obs_running_mean.device, dtype=torch.float32
         )
         if vec.shape[0] < 2:
@@ -843,17 +903,24 @@ class ARCProCritic(DeterministicMixin, Model):
         self.obs_running_mean.copy_(
             self.obs_running_mean + delta * (batch_count / total_count)
         )
-        self.obs_running_var.copy_(torch.clamp(m2 / total_count, min=1e-4))
+        min_var = self._min_obs_var.to(
+            device=self.obs_running_var.device, dtype=self.obs_running_var.dtype
+        )
+        self.obs_running_var.copy_(torch.maximum(m2 / total_count, min_var))
         self.obs_count.copy_(total_count)
 
     def compute(self, inputs: dict[str, Any], role: str = ""):
         state = inputs.get("states", None)
         if state is None:
             state = inputs.get("observations", None)
-        vec = self.transform_telemetry(self._extract_raw_telemetry(state))
+        vec = self._canonicalize_telemetry(self._extract_raw_telemetry(state))
         mean = self.obs_running_mean.to(device=vec.device, dtype=vec.dtype)
-        var = self.obs_running_var.to(device=vec.device, dtype=vec.dtype)
-        vec_norm = (vec - mean) / (torch.sqrt(var) + 1e-8)
+        min_var = self._min_obs_var.to(device=vec.device, dtype=vec.dtype)
+        var = torch.maximum(
+            self.obs_running_var.to(device=vec.device, dtype=vec.dtype), min_var
+        )
+        z = (vec - mean) / (torch.sqrt(var) + 1e-8)
+        vec_norm = z + (torch.clamp(z, min=-10.0, max=10.0) - z).detach()
         return self.critic_head(vec_norm), {}
 
     def act(self, inputs: dict[str, Any], role: str = ""):

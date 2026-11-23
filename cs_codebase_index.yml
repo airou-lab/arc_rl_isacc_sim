@@ -1,11 +1,11 @@
 # ClearSet Codebase Map & RAG Query Guide
 clearset_version: '1.0'
 database: '.cs/cs_codebase.db'
-last_updated: '2026-11-22T17:46:59.102000+00:00Z'
-git_commit: 'db001d4a0916a2040dfba197fd394143aac602ee'
+last_updated: '2026-11-23T17:59:18.661116+00:00Z'
+git_commit: '8b244318d9109807b9a2f890e063131cb2d31542'
 stats:
-  total_indexed_files: 176
-  total_symbols: 1014
+  total_indexed_files: 177
+  total_symbols: 1050
 
 domain_tags:
   api:
@@ -15,18 +15,18 @@ domain_tags:
   config:
     category: 'config'
     matching_entities: 11
-    sample_targets: ["arcproLab/mdp/curriculum_config.py", "arcproLab/policy_stack/agent/agent_env_wrapper.py", "arcproLab/policy_stack/agent/config.py", "arcproLab/policy_stack/tests/mock_env_utils.py", "arcproLab/policy_stack/envs/registry.py"]
+    sample_targets: ["arcproLab/arcpro_env_cfg.py", "arcproLab/mdp/curriculum_config.py", "arcproLab/policy_stack/agent/agent_env_wrapper.py", "arcproLab/policy_stack/agent/config.py", "arcproLab/policy_stack/tests/mock_env_utils.py"]
   database:
     category: 'layer'
     matching_entities: 3
-    sample_targets: ["arcproLab/agents/skrl_models.py", "arcproLab/policy_stack/baselines/dave2/model.py", "arcproLab/scripts/init_gsd_db.py"]
+    sample_targets: ["arcproLab/policy_stack/baselines/dave2/model.py", "arcproLab/scripts/init_gsd_db.py", "arcproLab/agents/skrl_models.py"]
   robotics:
     category: 'domain'
     matching_entities: 3
     sample_targets: ["arcproLab/arcpro_robot_cfg.py", "arcproLab/scripts/test_intersection_crossing.py", "arcproLab/scripts/list_robot_joints.py"]
   testing:
     category: 'layer'
-    matching_entities: 53
+    matching_entities: 54
     sample_targets: ["pytest.ini", "arcproLab/test_rewards.py", "arcproLab/policy_stack/pytest.ini", "arcproLab/policy_stack/tests/mock_env_utils.py", "arcproLab/policy_stack/tests/test_intersection_worker.py"]
 
 query_templates:

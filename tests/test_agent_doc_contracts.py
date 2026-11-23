@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import ast
 import json
+import os
 import re
+import subprocess
 import sys
 from pathlib import Path
 
@@ -121,6 +123,12 @@ def test_rl_deep_audit_skill_matches_track_topology_telemetry_contract():
     assert f"VISUAL_FEATURE_DIM = {visual_dim}" in text, (
         f"SKILL.md must reference VISUAL_FEATURE_DIM = {visual_dim}"
     )
+    assert 'ckpt["value"]' in text, (
+        'SKILL.md Gate 6 must reference SKRL checkpoint key ckpt["value"]'
+    )
+    assert 'ckpt["critic"]' not in text, (
+        'SKILL.md must not reference non-existent ckpt["critic"] key'
+    )
 
 
 def test_rewards_never_depend_on_observations_only_extras():
@@ -218,3 +226,82 @@ def test_ignore_and_reward_history_hygiene():
     assert len(issue_nums) == len(set(issue_nums)), (
         f"Duplicate Issue headers found in reward_tuning_history.md: {issue_nums}"
     )
+
+
+def test_start_tmux_training_cli_flag_parsing_and_phase02_doc_contracts(tmp_path):
+    """Verify start_tmux_training.sh parses Stage 2 + Phase 02 flags without clobbering EXPLICIT_CKPT,
+    rejects unknown -* flags before tmux kill-session, and AGENTS.md / M006-02-SPEC.md exist.
+    """
+    spec_01b = ROOT_DIR / ".planning" / "phases" / "M006-01B-SPEC.md"
+    spec_02 = ROOT_DIR / ".planning" / "phases" / "M006-02-SPEC.md"
+    assert spec_01b.is_file(), f"Missing spec file: {spec_01b}"
+    assert spec_02.is_file(), f"Missing spec file: {spec_02}"
+
+    agents_md = (ROOT_DIR / "AGENTS.md").read_text(encoding="utf-8")
+    assert "M006-01B-SPEC.md" in agents_md, "AGENTS.md must reference M006-01B-SPEC.md"
+    assert "M006-02-SPEC.md" in agents_md, "AGENTS.md must reference M006-02-SPEC.md"
+
+    launcher = ROOT_DIR / "start_tmux_training.sh"
+    assert launcher.is_file()
+
+    # Create hermetic stub binaries for tmux and pkill so real sessions are never touched
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir(parents=True, exist_ok=True)
+    tmux_log = tmp_path / "tmux_calls.log"
+    tmux_stub = bin_dir / "tmux"
+    tmux_stub.write_text(
+        f'#!/bin/bash\necho "$@" >> "{tmux_log}"\nexit 0\n',
+        encoding="utf-8",
+    )
+    tmux_stub.chmod(0o755)
+
+    pkill_stub = bin_dir / "pkill"
+    pkill_stub.write_text("#!/bin/bash\nexit 0\n", encoding="utf-8")
+    pkill_stub.chmod(0o755)
+
+    env = dict(os.environ)
+    env.pop("TMUX", None)
+    env["PATH"] = f"{bin_dir}:{env.get('PATH', '')}"
+
+    # 1. Unknown -* flag must fail with exit code 1 BEFORE calling tmux kill-session
+    bad_res = subprocess.run(
+        ["bash", str(launcher), "--unknown-flag"],
+        cwd=str(tmp_path),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert bad_res.returncode != 0
+    assert "Unknown option '--unknown-flag'" in bad_res.stderr
+    assert not tmux_log.exists(), (
+        "start_tmux_training.sh must reject unknown flags before invoking tmux kill-session!"
+    )
+
+    # 2. Combined Stage 2 + resume + reset_log_std + enable_go_signal must preserve EXPLICIT_CKPT
+    ok_res = subprocess.run(
+        [
+            "bash",
+            str(launcher),
+            "--stage2",
+            "--resume",
+            "/tmp/fake.pt",
+            "--reset_log_std",
+            "-0.5",
+            "--enable_go_signal",
+        ],
+        cwd=str(tmp_path),
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert ok_res.returncode == 0, f"Launcher failed: {ok_res.stderr}"
+    assert tmux_log.is_file()
+    recorded = tmux_log.read_text(encoding="utf-8")
+    assert "--resume /tmp/fake.pt" in recorded
+    assert "--reset_log_std -0.5" in recorded
+    assert "--log_suffix m006_3loop" in recorded
+    assert 'ARCPRO_ALLOWED_TOKENS="-1.0,0.0,1.0"' in recorded
+    assert "ARCPRO_ENABLE_GO_SIGNAL=1" in recorded
+
