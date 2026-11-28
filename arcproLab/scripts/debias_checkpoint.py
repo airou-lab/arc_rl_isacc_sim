@@ -39,9 +39,7 @@ def _reset_policy_head_bias_moments_only(
     ckpt: Dict[str, Any], policy_sd: Dict[str, torch.Tensor]
 ) -> int:
     """Zero Adam exp_avg[0] and exp_avg_sq[0] ONLY for policy_head.2.bias, NEVER log_std_parameter."""
-    tensor_keys = [
-        k for k, v in policy_sd.items() if isinstance(v, torch.Tensor)
-    ]
+    tensor_keys = [k for k, v in policy_sd.items() if isinstance(v, torch.Tensor)]
     b2_param_idx = (
         tensor_keys.index("policy_head.2.bias")
         if "policy_head.2.bias" in tensor_keys
@@ -66,9 +64,9 @@ def _reset_policy_head_bias_moments_only(
         target_state_keys = []
         if b2_param_idx is not None:
             for candidate_k in (b2_param_idx, str(b2_param_idx)):
-                if (
-                    candidate_k in state_dict
-                    and candidate_k not in (log_std_param_idx, str(log_std_param_idx))
+                if candidate_k in state_dict and candidate_k not in (
+                    log_std_param_idx,
+                    str(log_std_param_idx),
                 ):
                     p_state = state_dict[candidate_k]
                     if (
@@ -148,9 +146,9 @@ def debias_checkpoint(
     actor.eval()
 
     w0 = policy_sd["policy_head.0.weight"]  # Shape (64, 76)
-    b0 = policy_sd["policy_head.0.bias"]    # Shape (64)
+    b0 = policy_sd["policy_head.0.bias"]  # Shape (64)
     w2 = policy_sd["policy_head.2.weight"]  # Shape (2, 64)
-    b2 = policy_sd["policy_head.2.bias"]    # Shape (2)
+    b2 = policy_sd["policy_head.2.bias"]  # Shape (2)
 
     # 1. Evaluate neutral straightaway observation on REAL synthesized road image
     # with all masked slots [5, 6, 8, 9, 11] strictly set to 0.0 (col 70 = prev_drive = 0.0!)
@@ -177,7 +175,9 @@ def debias_checkpoint(
     print(
         f"  Neutral Straightaway Steer Output            : {steer_neutral_before:+.6f} rad ({steer_neutral_before * 180.0 / 3.14159:+.2f}°)"
     )
-    print(f"  Neutral Straightaway Throttle Output         : {throt_neutral_before:+.6f}")
+    print(
+        f"  Neutral Straightaway Throttle Output         : {throt_neutral_before:+.6f}"
+    )
 
     # 2. Evaluate Corner Turn observation on synthesized left_turn road image (turn_token = -1.0, kappa = +0.25)
     img_corner = _get_cached_road_image("left_turn", vision_mode)
@@ -237,7 +237,9 @@ def debias_checkpoint(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="Surgical Policy Head Debiasing Utility")
+    parser = argparse.ArgumentParser(
+        description="Surgical Policy Head Debiasing Utility"
+    )
     parser.add_argument(
         "--checkpoint", type=str, required=True, help="Input checkpoint path (.pt)"
     )
@@ -253,9 +255,7 @@ def main() -> None:
     )
     args = parser.parse_args()
 
-    debias_checkpoint(
-        args.checkpoint, args.output, vision_mode=args.vision_mode
-    )
+    debias_checkpoint(args.checkpoint, args.output, vision_mode=args.vision_mode)
 
 
 if __name__ == "__main__":

@@ -17,7 +17,7 @@ USD_DIR = os.path.join(ARCPRO_LAB_DIR, "..", "openStreetUSD")
 try:
     import isaaclab.sim as sim_utils
     from arcpro_robot_cfg import ARCPRO_ROBOT_CFG
-    from isaaclab.assets import AssetBaseCfg
+    from isaaclab.assets import AssetBaseCfg, RigidObjectCfg
     from isaaclab.envs import ManagerBasedRLEnvCfg, ViewerCfg
     from isaaclab.managers import (
         EventTermCfg,
@@ -61,9 +61,11 @@ except ModuleNotFoundError:
         UsdFileCfg = _StubCfg
         PinholeCameraCfg = _StubCfg
         PhysxCfg = _StubCfg
+        RigidBodyPropertiesCfg = _StubCfg
 
     sim_utils = _SimUtilsStub()
     AssetBaseCfg = _StubCfg
+    RigidObjectCfg = _StubCfg
     ManagerBasedRLEnvCfg = _StubCfg
     ViewerCfg = _StubCfg
     EventTermCfg = _StubCfg
@@ -277,9 +279,12 @@ class RewardCfg:
     )
 
     # 3-Loop Multi-Branch Intersection Completion Bonus (strictly 0.0 in default M005 single-loop mode)
-    intersection_exit_bonus = RewTerm(
-        func=mdp_rew.intersection_exit_bonus, weight=25.0
-    )
+    intersection_exit_bonus = RewTerm(func=mdp_rew.intersection_exit_bonus, weight=25.0)
+
+    # Milestone M007 Phase 03 Headway / TTC / PBRS Safety Terms (strictly 0.0 when ARCPRO_TRAFFIC_STAGE=0)
+    headway_rss_penalty = RewTerm(func=mdp_rew.headway_rss_penalty, weight=150.0)
+    ttc_safety_penalty = RewTerm(func=mdp_rew.ttc_safety_penalty, weight=200.0)
+    headway_pbrs_shaping = RewTerm(func=mdp_rew.headway_pbrs_shaping, weight=1.0)
 
 
 @configclass
@@ -298,6 +303,10 @@ class TerminationCfg:
     )
     # Stagnation: Reset if stuck against a wall
     stagnation = DoneTerm(func=mdp_done.stagnation_termination)
+    # M007 Phase 03: Exact 2D OBB SAT inter-vehicle collision (all-False when ARCPRO_TRAFFIC_STAGE=0)
+    inter_car_collision = DoneTerm(func=mdp_done.inter_car_collision)
+    # Episode Horizon Truncation: Re-sample curriculum spawns at episode_length_s without crash penalty
+    time_out = DoneTerm(func=mdp_done.episode_timeout, time_out=True)
 
 
 @configclass
@@ -307,6 +316,8 @@ class ARCProEnvCfg(ManagerBasedRLEnvCfg):
     viewer: ViewerCfg = ViewerCfg(eye=(-15.0, 6.25, 1.25), lookat=(-16.25, 4.92, 0.0))
 
     enable_cameras: bool = True
+    enable_depth: bool = False
+    traffic_stage: int = 0
     scene: ARCProSceneCfg = ARCProSceneCfg(num_envs=32, env_spacing=60.0)
     observations: ObservationCfg = ObservationCfg()
     actions: ActionCfg = ActionCfg()
@@ -337,10 +348,53 @@ class ARCProEnvCfg(ManagerBasedRLEnvCfg):
         self.decimation = (
             10  # 500Hz / 10 = 50Hz control (Nyquist stability for 6cm clearance)
         )
-        self.episode_length_s = 3000.0
+        self.episode_length_s = float(
+            os.environ.get("ARCPRO_EPISODE_LENGTH_S", "3000.0")
+        )
+        self.enable_depth = bool(self.enable_depth) or (
+            os.environ.get("ARCPRO_ENABLE_DEPTH", "0").strip().lower()
+            in ("1", "true", "yes")
+        )
+        try:
+            env_stage = int(os.environ.get("ARCPRO_TRAFFIC_STAGE", "0").strip() or "0")
+        except ValueError:
+            env_stage = 0
+        self.traffic_stage = max(int(self.traffic_stage or 0), env_stage)
         self.viewer.camera_follow_prim_path = None
         # Enable cameras conditionally
         if not self.enable_cameras:
             self.scene.tiled_camera = None
             if hasattr(self.observations.policy, "tiled_camera"):
                 self.observations.policy.tiled_camera = None
+        elif self.enable_depth and self.scene.tiled_camera is not None:
+            # Share the existing 7x7 tiled render product (~28-60 MB VRAM delta, zero extra pass)
+            self.scene.tiled_camera.data_types = ["rgb", "distance_to_image_plane"]
+            self.scene.tiled_camera.depth_clipping_behavior = "max"
+            if getattr(self.scene.tiled_camera, "spawn", None) is not None:
+                self.scene.tiled_camera.spawn.clipping_range = (0.05, 10.0)
+
+        # Opt-in M007 Phase 02 kinematic opponent slots (zero scene overhead when traffic_stage=0)
+        if self.traffic_stage > 0:
+            opp_usd = os.path.join(
+                ARCPRO_LAB_DIR, "assets", "robot", "F1Tenth_Opponent.usda"
+            )
+            num_slots = 1 if self.traffic_stage in (1, 2) else 3
+            for k in range(num_slots):
+                setattr(
+                    self.scene,
+                    f"traffic_{k}",
+                    RigidObjectCfg(
+                        prim_path=f"{{ENV_REGEX_NS}}/Traffic_{k}",
+                        spawn=sim_utils.UsdFileCfg(
+                            usd_path=opp_usd,
+                            rigid_props=sim_utils.RigidBodyPropertiesCfg(
+                                kinematic_enabled=True,
+                                disable_gravity=True,
+                            ),
+                        ),
+                        init_state=RigidObjectCfg.InitialStateCfg(
+                            pos=(0.0, 0.0, -5.0),
+                            rot=(1.0, 0.0, 0.0, 0.0),
+                        ),
+                    ),
+                )

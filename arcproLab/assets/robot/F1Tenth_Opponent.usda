@@ -1,0 +1,128 @@
+#usda 1.0
+(
+    defaultPrim = "OpponentCar"
+    metersPerUnit = 1.0
+    upAxis = "Z"
+)
+
+def Xform "OpponentCar" (
+    prepend apiSchemas = ["PhysicsRigidBodyAPI", "PhysicsMassAPI"]
+)
+{
+    bool physics:kinematicEnabled = 1
+    float physics:mass = 4.092
+
+    def Scope "Looks"
+    {
+        def Material "BodyMat"
+        {
+            token outputs:surface.connect = </OpponentCar/Looks/BodyMat/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.92, 0.34, 0.06)
+                float inputs:roughness = 0.55
+                float inputs:metallic = 0.05
+                token outputs:surface
+            }
+        }
+
+        def Material "DeckMat"
+        {
+            token outputs:surface.connect = </OpponentCar/Looks/DeckMat/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.88, 0.88, 0.90)
+                float inputs:roughness = 0.45
+                float inputs:metallic = 0.1
+                token outputs:surface
+            }
+        }
+
+        def Material "WheelMat"
+        {
+            token outputs:surface.connect = </OpponentCar/Looks/WheelMat/Shader.outputs:surface>
+            def Shader "Shader"
+            {
+                uniform token info:id = "UsdPreviewSurface"
+                color3f inputs:diffuseColor = (0.06, 0.06, 0.07)
+                float inputs:roughness = 0.85
+                token outputs:surface
+            }
+        }
+    }
+
+    # Lower chassis slab (+X nose-forward): 0.45m L x 0.20m W x 0.05m H, wheel bottom at z = -0.077m
+    def Cube "Chassis" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (0.0, 0.0, 0.0)
+        double3 xformOp:scale = (0.45, 0.20, 0.05)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </OpponentCar/Looks/BodyMat>
+    }
+
+    # Realistic upper electronics / camera deck reaching z = +0.093m (0.170m above road surface)
+    def Cube "ElectronicsDeck" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "MaterialBindingAPI"]
+    )
+    {
+        double size = 1.0
+        double3 xformOp:translate = (-0.02, 0.0, 0.058)
+        double3 xformOp:scale = (0.28, 0.16, 0.07)
+        uniform token[] xformOpOrder = ["xformOp:translate", "xformOp:scale"]
+        rel material:binding = </OpponentCar/Looks/DeckMat>
+    }
+
+    # Visual wheel cylinders (radius = 0.052m, width = 0.04m -> outer track width 0.285m, bottom z = -0.077m)
+    def Cylinder "Wheel_FL" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token axis = "Y"
+        double radius = 0.052
+        double height = 0.04
+        double3 xformOp:translate = (0.1625, 0.1225, -0.025)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </OpponentCar/Looks/WheelMat>
+    }
+
+    def Cylinder "Wheel_FR" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token axis = "Y"
+        double radius = 0.052
+        double height = 0.04
+        double3 xformOp:translate = (0.1625, -0.1225, -0.025)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </OpponentCar/Looks/WheelMat>
+    }
+
+    def Cylinder "Wheel_RL" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token axis = "Y"
+        double radius = 0.052
+        double height = 0.04
+        double3 xformOp:translate = (-0.1625, 0.1225, -0.025)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </OpponentCar/Looks/WheelMat>
+    }
+
+    def Cylinder "Wheel_RR" (
+        prepend apiSchemas = ["MaterialBindingAPI"]
+    )
+    {
+        uniform token axis = "Y"
+        double radius = 0.052
+        double height = 0.04
+        double3 xformOp:translate = (-0.1625, -0.1225, -0.025)
+        uniform token[] xformOpOrder = ["xformOp:translate"]
+        rel material:binding = </OpponentCar/Looks/WheelMat>
+    }
+}

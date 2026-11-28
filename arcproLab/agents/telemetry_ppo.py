@@ -6,30 +6,30 @@ import sys
 from typing import Any
 
 import numpy as np
-from packaging import version
 import skrl
+import torch
+import torch.nn as nn
+import torch.nn.functional as F
+from packaging import version
 from skrl import config, logger
 from skrl.agents.torch.ppo import PPO
 from skrl.resources.preprocessors.torch import RunningStandardScaler
 from skrl.resources.schedulers.torch import KLAdaptiveLR
-import torch
-import torch.nn as nn
-import torch.nn.functional as F
 
 try:
     from mdp.track_topology import (
-        TELEMETRY_DIM,
-        TELEMETRY_MIRROR_SIGNS,
         ACTION_MIRROR_SIGNS,
         ACTOR_MASKED_TELEMETRY_INDICES,
+        TELEMETRY_DIM,
+        TELEMETRY_MIRROR_SIGNS,
     )
 except ImportError:
     try:
         from arcproLab.mdp.track_topology import (
-            TELEMETRY_DIM,
-            TELEMETRY_MIRROR_SIGNS,
             ACTION_MIRROR_SIGNS,
             ACTOR_MASKED_TELEMETRY_INDICES,
+            TELEMETRY_DIM,
+            TELEMETRY_MIRROR_SIGNS,
         )
     except ImportError:
         TELEMETRY_DIM = 12
@@ -50,7 +50,9 @@ except ImportError:
         ACTION_MIRROR_SIGNS = (-1.0, 1.0)
         ACTOR_MASKED_TELEMETRY_INDICES = (5, 6, 8, 9, 11)
 
-_SKRL_V2 = version.parse(getattr(skrl, "__version__", "1.0.0")) >= version.parse("2.0.0")
+_SKRL_V2 = version.parse(getattr(skrl, "__version__", "1.0.0")) >= version.parse(
+    "2.0.0"
+)
 
 PPO_DEFAULT_CONFIG = {
     "rollouts": 16,
@@ -112,18 +114,21 @@ def mirror_observation_batch(
         tel = states[:, 25088 : 25088 + TELEMETRY_DIM]
         tel_mir = tel * tel_mirror_signs
         if D > 25088 + TELEMETRY_DIM:
-            return torch.cat(
-                [vis_mir, tel_mir, states[:, 25088 + TELEMETRY_DIM :]], dim=-1
-            )
+            # Trailing slice holds M007 32-bin angular depth corridor (bin k <-> bin 31-k under L/R mirror)
+            depth_mir = torch.flip(states[:, 25088 + TELEMETRY_DIM :], dims=[-1])
+            return torch.cat([vis_mir, tel_mir, depth_mir], dim=-1)
         return torch.cat([vis_mir, tel_mir], dim=-1)
-    elif D == 64 + TELEMETRY_DIM:
+    elif D >= 64 + TELEMETRY_DIM:
         k = states[:, :64]
         if spatial_parity is None:
             spatial_parity = torch.tensor(
                 [-1.0, 1.0] * 32, device=states.device, dtype=states.dtype
             )
         k_mir = k * spatial_parity
-        tel_mir = states[:, 64:] * tel_mirror_signs
+        tel_mir = states[:, 64 : 64 + TELEMETRY_DIM] * tel_mirror_signs
+        if D > 64 + TELEMETRY_DIM:
+            depth_mir = torch.flip(states[:, 64 + TELEMETRY_DIM :], dims=[-1])
+            return torch.cat([k_mir, tel_mir, depth_mir], dim=-1)
         return torch.cat([k_mir, tel_mir], dim=-1)
     elif D >= TELEMETRY_DIM:
         out = states.clone()
@@ -154,9 +159,7 @@ class TelemetryPPO(PPO):
                 {k: v for k, v in cfg.__dict__.items() if not k.startswith("_")}
             )
 
-        self.mirror_symmetry_weight = float(
-            raw_cfg.pop("mirror_symmetry_weight", 0.5)
-        )
+        self.mirror_symmetry_weight = float(raw_cfg.pop("mirror_symmetry_weight", 0.5))
         base_lr = raw_cfg.get("learning_rate", 3e-4)
         if isinstance(base_lr, (tuple, list)):
             default_pol_lr, default_val_lr = float(base_lr[0]), float(base_lr[-1])
@@ -168,9 +171,7 @@ class TelemetryPPO(PPO):
         self._policy_lr = (
             float(pol_lr_cfg) if pol_lr_cfg is not None else default_pol_lr
         )
-        self._value_lr = (
-            float(val_lr_cfg) if val_lr_cfg is not None else default_val_lr
-        )
+        self._value_lr = float(val_lr_cfg) if val_lr_cfg is not None else default_val_lr
         clip_pred_vals = bool(raw_cfg.get("clip_predicted_values", True))
 
         # Ensure value_preprocessor_kwargs has size=1 and target device
@@ -190,8 +191,9 @@ class TelemetryPPO(PPO):
             raw_cfg["value_preprocessor_kwargs"] = vp_kwargs
 
         if _SKRL_V2:
-            from skrl.agents.torch.ppo import PPO_CFG
             import dataclasses
+
+            from skrl.agents.torch.ppo import PPO_CFG
 
             v2_dict = copy.deepcopy(raw_cfg)
             if "lambda" in v2_dict and "gae_lambda" not in v2_dict:
@@ -232,15 +234,11 @@ class TelemetryPPO(PPO):
         self._learning_rate = self._policy_lr
         self._learning_rate_scheduler = raw_cfg.get("learning_rate_scheduler", None)
         self._discount_factor = float(raw_cfg.get("discount_factor", 0.99))
-        self._lambda = float(
-            raw_cfg.get("lambda", raw_cfg.get("gae_lambda", 0.95))
-        )
+        self._lambda = float(raw_cfg.get("lambda", raw_cfg.get("gae_lambda", 0.95)))
         self._random_timesteps = int(raw_cfg.get("random_timesteps", 0))
         self._learning_starts = int(raw_cfg.get("learning_starts", 0))
         self._rewards_shaper = raw_cfg.get("rewards_shaper", None)
-        self._time_limit_bootstrap = bool(
-            raw_cfg.get("time_limit_bootstrap", True)
-        )
+        self._time_limit_bootstrap = bool(raw_cfg.get("time_limit_bootstrap", True))
 
         # Decoupled Actor & Critic Optimizers so Critic value spikes never attenuate Policy gradients
         if self.policy is not None and self.value is not None:
@@ -312,6 +310,9 @@ class TelemetryPPO(PPO):
         super().init(trainer_cfg=trainer_cfg)
         self.set_mode("eval")
 
+        self._critic_tel_dim = int(getattr(self.value, "telemetry_dim", TELEMETRY_DIM))
+        self._use_critic_states = self._critic_tel_dim > TELEMETRY_DIM
+
         if self.memory is not None:
             existing = set(self.memory.get_tensor_names())
             tensor_specs = [
@@ -325,6 +326,10 @@ class TelemetryPPO(PPO):
                 ("returns", 1, torch.float32),
                 ("advantages", 1, torch.float32),
             ]
+            if self._use_critic_states:
+                tensor_specs.append(
+                    ("critic_states", self._critic_tel_dim, torch.float32)
+                )
             for t_name, t_size, t_dtype in tensor_specs:
                 if t_name not in existing:
                     self.memory.create_tensor(name=t_name, size=t_size, dtype=t_dtype)
@@ -337,9 +342,28 @@ class TelemetryPPO(PPO):
                 "returns",
                 "advantages",
             ]
+            if self._use_critic_states:
+                self._tensors_names.append("critic_states")
 
         self._current_log_prob = None
         self._current_next_states = None
+        self._current_next_critic_states = None
+
+    def _fallback_critic_states_from_obs(self, obs: torch.Tensor) -> torch.Tensor:
+        if obs.shape[-1] == self._critic_tel_dim:
+            return obs
+        if obs.shape[-1] >= 25088 + TELEMETRY_DIM:
+            base_12 = obs[:, 25088 : 25088 + TELEMETRY_DIM]
+        else:
+            base_12 = obs[:, -TELEMETRY_DIM:]
+        if self._critic_tel_dim <= TELEMETRY_DIM:
+            return base_12
+        pad = torch.zeros(
+            (obs.shape[0], self._critic_tel_dim - TELEMETRY_DIM),
+            device=obs.device,
+            dtype=torch.float32,
+        )
+        return torch.cat([base_12.to(dtype=torch.float32), pad], dim=-1)
 
     def load(self, path: str) -> None:
         """Load checkpoint modules while gracefully handling legacy single-optimizer checkpoints."""
@@ -383,7 +407,7 @@ class TelemetryPPO(PPO):
         """Support both skrl 1.3.0 act(states, timestep, timesteps) and skrl 2.1.0 act(observations, states, *, timestep, timesteps)."""
         called_v2_signature = False
         if len(args) == 2 and isinstance(args[0], int) and isinstance(args[1], int):
-            timestep, timesteps = args[0], args[1]
+            timestep, _ = args[0], args[1]
         elif len(args) >= 1 and (args[0] is None or isinstance(args[0], torch.Tensor)):
             called_v2_signature = True
 
@@ -447,11 +471,18 @@ class TelemetryPPO(PPO):
         # 1. Compute bootstrap values for next states
         with torch.no_grad():
             self.value.train(False)
-            next_states_dev = self._current_next_states.to(
-                device=self.device, dtype=torch.float32
-            )
+            if self._use_critic_states and self._current_next_critic_states is not None:
+                next_val_in = self._current_next_critic_states.to(
+                    device=self.device, dtype=torch.float32
+                )
+            else:
+                next_val_in = self._state_preprocessor(
+                    self._current_next_states.to(
+                        device=self.device, dtype=torch.float32
+                    )
+                )
             last_values, _, _ = self.value.act(
-                {"states": self._state_preprocessor(next_states_dev)},
+                {"states": next_val_in},
                 role="value",
             )
             self.value.train(True)
@@ -491,12 +522,38 @@ class TelemetryPPO(PPO):
         self.memory.set_tensor_by_name("returns", norm_returns)
         self.memory.set_tensor_by_name("advantages", advantages)
 
-        # Update Critic 12D telemetry running scaler once per rollout on valid states
+        # Update Critic telemetry running scaler once per rollout on valid states
         if hasattr(self.value, "update_telemetry_stats"):
             with torch.no_grad():
-                all_states_view = self.memory.tensors_view["states"][: len(self.memory)]
-                all_tel = all_states_view[:, -TELEMETRY_DIM:].to(device=self.device)
-                self.value.update_telemetry_stats(all_tel)
+                val_dim = int(getattr(self.value, "telemetry_dim", TELEMETRY_DIM))
+                if (
+                    self._use_critic_states
+                    and "critic_states" in self.memory.tensors_view
+                ):
+                    all_tel = self.memory.tensors_view["critic_states"][
+                        : len(self.memory)
+                    ][:, :val_dim].to(device=self.device)
+                elif (
+                    val_dim > TELEMETRY_DIM
+                    and "shared_states" in self.memory.tensors_view
+                ):
+                    all_tel = self.memory.tensors_view["shared_states"][
+                        : len(self.memory)
+                    ][:, :val_dim].to(device=self.device)
+                else:
+                    all_states_view = self.memory.tensors_view["states"][
+                        : len(self.memory)
+                    ]
+                    if all_states_view.shape[1] >= 25088 + TELEMETRY_DIM:
+                        all_tel = all_states_view[:, 25088 : 25088 + TELEMETRY_DIM].to(
+                            device=self.device
+                        )
+                    else:
+                        all_tel = all_states_view[:, -TELEMETRY_DIM:].to(
+                            device=self.device
+                        )
+                if all_tel.shape[-1] == val_dim:
+                    self.value.update_telemetry_stats(all_tel)
 
         cumulative_policy_loss = 0.0
         cumulative_entropy_loss = 0.0
@@ -524,6 +581,7 @@ class TelemetryPPO(PPO):
             )
 
             for batch in sampled_batches:
+                tensors_gpu = [t.to(self.device, non_blocking=True) for t in batch]
                 (
                     sampled_states,
                     sampled_actions,
@@ -531,7 +589,12 @@ class TelemetryPPO(PPO):
                     sampled_values,
                     sampled_returns,
                     sampled_advantages,
-                ) = [t.to(self.device, non_blocking=True) for t in batch]
+                ) = tensors_gpu[:6]
+                sampled_critic_states = (
+                    tensors_gpu[6]
+                    if self._use_critic_states and len(tensors_gpu) >= 7
+                    else None
+                )
 
                 sampled_states = self._state_preprocessor(
                     sampled_states, train=not epoch
@@ -587,15 +650,22 @@ class TelemetryPPO(PPO):
                         sym_raw = F.mse_loss(
                             raw_mir_act, act_signs * raw_orig_act.detach()
                         ) + F.mse_loss(raw_orig_act, act_signs * raw_mir_act.detach())
-                        sym_loss = self.mirror_symmetry_weight * 0.25 * (sym_mu + sym_raw)
+                        sym_loss = (
+                            self.mirror_symmetry_weight * 0.25 * (sym_mu + sym_raw)
+                        )
                     else:
                         sym_loss = self.mirror_symmetry_weight * 0.5 * sym_mu
                 else:
                     sym_loss = torch.tensor(0.0, device=self.device)
 
                 # Compute Critic value loss (with value clipping in normalized return space)
+                critic_in = (
+                    sampled_critic_states
+                    if sampled_critic_states is not None
+                    else sampled_states
+                )
                 predicted_values, _, _ = self.value.act(
-                    {"states": sampled_states}, role="value"
+                    {"states": critic_in}, role="value"
                 )
                 if self._clip_predicted_values:
                     predicted_values = sampled_values + torch.clip(
@@ -615,7 +685,9 @@ class TelemetryPPO(PPO):
                 pol_grad_norm = float(
                     nn.utils.clip_grad_norm_(
                         self.policy.parameters(),
-                        self._grad_norm_clip if self._grad_norm_clip > 0 else float("inf"),
+                        self._grad_norm_clip
+                        if self._grad_norm_clip > 0
+                        else float("inf"),
                     ).item()
                 )
                 self.policy_optimizer.step()
@@ -628,7 +700,9 @@ class TelemetryPPO(PPO):
                 val_grad_norm = float(
                     nn.utils.clip_grad_norm_(
                         self.value.parameters(),
-                        self._grad_norm_clip if self._grad_norm_clip > 0 else float("inf"),
+                        self._grad_norm_clip
+                        if self._grad_norm_clip > 0
+                        else float("inf"),
                     ).item()
                 )
                 self.value_optimizer.step()
@@ -684,8 +758,12 @@ class TelemetryPPO(PPO):
         self.track_data("Loss / Policy loss", cumulative_policy_loss / divisor)
         self.track_data("Loss / Value loss", cumulative_value_loss / divisor)
         self.track_data("Loss / Mirror symmetry", cumulative_sym_loss / divisor)
-        self.track_data("Policy / Grad Norm (Actor)", cumulative_pol_grad_norm / divisor)
-        self.track_data("Policy / Grad Norm (Critic)", cumulative_val_grad_norm / divisor)
+        self.track_data(
+            "Policy / Grad Norm (Actor)", cumulative_pol_grad_norm / divisor
+        )
+        self.track_data(
+            "Policy / Grad Norm (Critic)", cumulative_val_grad_norm / divisor
+        )
         if self._entropy_loss_scale:
             self.track_data("Loss / Entropy loss", cumulative_entropy_loss / divisor)
         dist = self.policy.distribution(role="policy")
@@ -791,9 +869,7 @@ class TelemetryPPO(PPO):
                     or self._ep_cum_rewards.shape != r_vec.shape
                     or self._ep_cum_rewards.device != r_vec.device
                 ):
-                    self._ep_cum_rewards = torch.zeros_like(
-                        r_vec, dtype=torch.float32
-                    )
+                    self._ep_cum_rewards = torch.zeros_like(r_vec, dtype=torch.float32)
                     self._ep_cum_lengths = torch.zeros_like(r_vec, dtype=torch.int32)
 
                 self._ep_cum_rewards.add_(r_vec)
@@ -819,19 +895,44 @@ class TelemetryPPO(PPO):
         # 2. Store transition in memory
         if self.memory is not None and states is not None:
             self._current_next_states = next_states
+            critic_states_t = None
+            if self._use_critic_states:
+                raw_cs = infos.get("critic_states") if isinstance(infos, dict) else None
+                raw_ncs = (
+                    infos.get("next_critic_states") if isinstance(infos, dict) else None
+                )
+                critic_states_t = (
+                    raw_cs
+                    if isinstance(raw_cs, torch.Tensor)
+                    and raw_cs.shape[-1] == self._critic_tel_dim
+                    else self._fallback_critic_states_from_obs(states)
+                )
+                self._current_next_critic_states = (
+                    raw_ncs
+                    if isinstance(raw_ncs, torch.Tensor)
+                    and raw_ncs.shape[-1] == self._critic_tel_dim
+                    else self._fallback_critic_states_from_obs(next_states)
+                    if next_states is not None
+                    else critic_states_t
+                )
 
             shaped_rewards = rewards
             if self._rewards_shaper is not None:
                 shaped_rewards = self._rewards_shaper(rewards, timestep, timesteps)
 
             with torch.no_grad():
+                val_in = (
+                    critic_states_t.to(device=self.device, dtype=torch.float32)
+                    if critic_states_t is not None
+                    else self._state_preprocessor(states.to(self.device))
+                )
                 values, _, _ = self.value.act(
-                    {"states": self._state_preprocessor(states.to(self.device))},
+                    {"states": val_in},
                     role="value",
                 )
                 values = self._value_preprocessor(values, inverse=True)
 
-            self.memory.add_samples(
+            sample_kwargs: dict[str, Any] = dict(
                 states=states,
                 actions=actions,
                 rewards=shaped_rewards,
@@ -841,6 +942,9 @@ class TelemetryPPO(PPO):
                 log_prob=self._current_log_prob,
                 values=values,
             )
+            if critic_states_t is not None:
+                sample_kwargs["critic_states"] = critic_states_t
+            self.memory.add_samples(**sample_kwargs)
 
         # 3. Defer .item() GPU-CPU synchronizations strictly to logging/print intervals
         batch_envs = states.shape[0] if states is not None else self.num_envs
@@ -850,7 +954,7 @@ class TelemetryPPO(PPO):
             if isinstance(self.write_interval, int) and self.write_interval > 0
             else 100
         )
-        is_write_step = ((timestep + 1) % write_int == 0)
+        is_write_step = (timestep + 1) % write_int == 0
         is_print_step = self._print_counter >= 2048
 
         if is_write_step or is_print_step:

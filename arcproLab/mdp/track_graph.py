@@ -18,17 +18,21 @@ from __future__ import annotations
 import math
 import os
 import sys
-from typing import Any, Dict, List, Tuple
+from typing import Dict, List, Tuple
 
 import numpy as np
 import torch
 from scipy.spatial import cKDTree
 
 # Canonical graph constants
-GRAPH_CACHE_VERSION: int = 1
+GRAPH_CACHE_VERSION: int = 2
 GRAPH_DS: float = 0.0102826  # Matches M005 1.028 cm waypoint spacing for reward parity
-LOOKAHEAD_TAIL_M: float = 3.00  # Next-edge tail appended to each route for zero-seam lookahead
-HANDOFF_PAST_CONNECTOR_M: float = 0.50  # Clear distance onto next edge before route handoff
+LOOKAHEAD_TAIL_M: float = (
+    3.00  # Next-edge tail appended to each route for zero-seam lookahead
+)
+HANDOFF_PAST_CONNECTOR_M: float = (
+    0.50  # Clear distance onto next edge before route handoff
+)
 
 NUM_EDGES: int = 8
 NUM_TURNS: int = 3  # 0=Left (-1.0), 1=Straight (0.0), 2=Right (+1.0)
@@ -38,18 +42,20 @@ JUNCTION_55_CENTER: Tuple[float, float] = (-15.9710, -6.8750)
 JUNCTION_18_CENTER: Tuple[float, float] = (-15.9694, +6.8750)
 
 EDGE_NAMES: Tuple[str, ...] = (
-    "SPINE_S",    # 0: J18 (South) -> J55 (North), Southbound
-    "SPINE_N",    # 1: J55 (North) -> J18 (South), Northbound
-    "EAST_CCW",   # 2: J55 (East)  -> J18 (East),  East -> North -> West (M005 loop)
-    "EAST_CW",    # 3: J18 (East)  -> J55 (East),  East -> South -> West
-    "WEST_CW",    # 4: J55 (West)  -> J18 (West),  West -> North -> East
-    "WEST_CCW",   # 5: J18 (West)  -> J55 (West),  West -> South -> East
-    "OUTER_CW",   # 6: J18 (North) -> J55 (South), Outer Grand Loop clockwise (incl. 2.5m hill)
+    "SPINE_S",  # 0: J18 (South) -> J55 (North), Southbound
+    "SPINE_N",  # 1: J55 (North) -> J18 (South), Northbound
+    "EAST_CCW",  # 2: J55 (East)  -> J18 (East),  East -> North -> West (M005 loop)
+    "EAST_CW",  # 3: J18 (East)  -> J55 (East),  East -> South -> West
+    "WEST_CW",  # 4: J55 (West)  -> J18 (West),  West -> North -> East
+    "WEST_CCW",  # 5: J18 (West)  -> J55 (West),  West -> South -> East
+    "OUTER_CW",  # 6: J18 (North) -> J55 (South), Outer Grand Loop clockwise (incl. 2.5m hill)
     "OUTER_CCW",  # 7: J55 (South) -> J18 (North), Outer Grand Loop counter-clockwise (incl. 2.5m hill)
 )
 
 # Destination junction ID per edge: 0 = J55, 1 = J18
 EDGE_DEST_JUNCTION: Tuple[int, ...] = (0, 1, 1, 0, 1, 0, 0, 1)
+# Paired opposite-direction RHD edge across the double-yellow median
+EDGE_OPPOSITE_PAIR: Tuple[int, ...] = (1, 0, 3, 2, 5, 4, 7, 6)
 
 # Outgoing edge lookup: EDGE_TRANSITIONS[in_edge][turn_branch] -> out_edge
 # turn_branch: 0 = LEFT (-1.0), 1 = STRAIGHT (0.0), 2 = RIGHT (+1.0)
@@ -65,21 +71,21 @@ EDGE_TRANSITIONS: Tuple[Tuple[int, int, int], ...] = (
 )
 
 # Curriculum spawn sampling specification: (edge_id, dist_before_edge_end_m, weight)
-# 80% approach runways (2.8m-3.2m upstream of J55 & J18 across all 8 incoming arms)
-# 20% mid-loop exploration spawns (East hairpin, East CW, West apex, Outer hill approach)
+# 96% approach runways (2.8m-3.2m upstream of J55 & J18 across all 8 incoming arms, 12% each)
+# 4% mid-loop exploration spawns (East hairpin, East CW, West apex, Outer hill approach, 1% each)
 MULTI_BRANCH_SPAWN_SPECS: Tuple[Tuple[int, float, float], ...] = (
-    (0, 3.00, 0.12),   # SPINE_S approaching J55
-    (1, 3.00, 0.10),   # SPINE_N approaching J18
-    (2, 3.00, 0.12),   # EAST_CCW approaching J18
-    (3, 3.00, 0.10),   # EAST_CW approaching J55
-    (4, 3.00, 0.10),   # WEST_CW approaching J18
-    (5, 3.00, 0.10),   # WEST_CCW approaching J55
-    (6, 3.00, 0.08),   # OUTER_CW approaching J55
-    (7, 3.00, 0.08),   # OUTER_CCW approaching J18
-    (2, 28.50, 0.05),  # EAST_CCW mid-loop (Leg 2 flat straightaway before C2 hairpin)
-    (3, 18.00, 0.05),  # EAST_CW mid-loop (East southbound hairpin)
-    (4, 16.50, 0.05),  # WEST_CW mid-loop (West semicircle apex)
-    (6, 95.00, 0.05),  # OUTER_CW mid-loop (Outer Grand Loop 3D hill section)
+    (0, 3.00, 0.12),  # SPINE_S approaching J55
+    (1, 3.00, 0.12),  # SPINE_N approaching J18
+    (2, 3.00, 0.12),  # EAST_CCW approaching J18
+    (3, 3.00, 0.12),  # EAST_CW approaching J55
+    (4, 3.00, 0.12),  # WEST_CW approaching J18
+    (5, 3.00, 0.12),  # WEST_CCW approaching J55
+    (6, 3.00, 0.12),  # OUTER_CW approaching J55
+    (7, 3.00, 0.12),  # OUTER_CCW approaching J18
+    (2, 28.50, 0.01),  # EAST_CCW mid-loop (Leg 2 flat straightaway before C2 hairpin)
+    (3, 18.00, 0.01),  # EAST_CW mid-loop (East southbound hairpin)
+    (4, 16.50, 0.01),  # WEST_CW mid-loop (West semicircle apex)
+    (6, 95.00, 0.01),  # OUTER_CW mid-loop (Outer Grand Loop 3D hill section)
 )
 
 
@@ -134,7 +140,11 @@ def _trace_open_corridor(
     p_curr = pts_3d[start_idx].copy()
     nbrs = tree.query_ball_point(p_curr[:2], r=0.50)
     nbr_pts = pts_xy[nbrs]
-    j_near = j55 if np.linalg.norm(p_curr[:2] - j55) < np.linalg.norm(p_curr[:2] - j18) else j18
+    j_near = (
+        j55
+        if np.linalg.norm(p_curr[:2] - j55) < np.linalg.norm(p_curr[:2] - j18)
+        else j18
+    )
     away = p_curr[:2] - j_near
     away /= max(float(np.linalg.norm(away)), 1e-6)
     diffs = nbr_pts - p_curr[:2]
@@ -171,7 +181,7 @@ def _trace_open_corridor(
         if not np.any(good):
             break
 
-        w = np.exp(-((dists[good] - step_m) / (0.5 * step_m)) ** 2)
+        w = np.exp(-(((dists[good] - step_m) / (0.5 * step_m)) ** 2))
         p_next = np.average(cand[good], axis=0, weights=w)
 
         new_d = p_next[:2] - p_curr[:2]
@@ -207,8 +217,13 @@ def _resample_and_smooth(
             sm[:, dim] = np.convolve(padded, kernel, mode="valid")
         n_blend = min(25, n_pts // 4)
         blend = np.linspace(0.0, 1.0, n_blend)
-        sm[:n_blend] = (1.0 - blend[:, None]) * out[:n_blend] + blend[:, None] * sm[:n_blend]
-        sm[-n_blend:] = blend[::-1, None] * out[-n_blend:] + (1.0 - blend[::-1, None]) * sm[-n_blend:]
+        sm[:n_blend] = (1.0 - blend[:, None]) * out[:n_blend] + blend[:, None] * sm[
+            :n_blend
+        ]
+        sm[-n_blend:] = (
+            blend[::-1, None] * out[-n_blend:]
+            + (1.0 - blend[::-1, None]) * sm[-n_blend:]
+        )
         out = sm
 
     return out
@@ -328,7 +343,11 @@ def _build_c1_connector(
                 dot = float(np.clip(np.dot(t0, t1), -1.0, 1.0))
                 dtheta = math.atan2(cross, dot)
                 radius = l_fillet / max(math.tan(abs(dtheta) / 2.0), 1e-4)
-                n_in = np.array([-t0[1], t0[0]]) if dtheta > 0 else np.array([t0[1], -t0[0]])
+                n_in = (
+                    np.array([-t0[1], t0[0]])
+                    if dtheta > 0
+                    else np.array([t0[1], -t0[0]])
+                )
                 center = arc_start + radius * n_in
 
                 th0 = math.atan2(arc_start[1] - center[1], arc_start[0] - center[0])
@@ -347,7 +366,10 @@ def _build_c1_connector(
                 ths = np.linspace(th0, th1, n_arc, endpoint=(stub_out <= 1e-3))
                 parts.append(
                     np.column_stack(
-                        [center[0] + radius * np.cos(ths), center[1] + radius * np.sin(ths)]
+                        [
+                            center[0] + radius * np.cos(ths),
+                            center[1] + radius * np.sin(ths),
+                        ]
                     )
                 )
 
@@ -428,14 +450,16 @@ def build_three_loop_graph_arrays(
             else:
                 found["SPINE"] = c
         if len(found) != 4:
-            raise RuntimeError(f"Failed to classify 4 corridors; found keys={sorted(found.keys())}")
+            raise RuntimeError(
+                f"Failed to classify 4 corridors; found keys={sorted(found.keys())}"
+            )
         return found
 
     cmap = _classify(comps)
     corridor_hints = {
         "SPINE": (np.array([-15.97, +6.0]), np.array([-15.97, -6.0])),
-        "EAST":  (np.array([-15.20, -6.88]), np.array([-15.20, +6.88])),
-        "WEST":  (np.array([-16.80, -6.88]), np.array([-16.80, +6.88])),
+        "EAST": (np.array([-15.20, -6.88]), np.array([-15.20, +6.88])),
+        "WEST": (np.array([-16.80, -6.88]), np.array([-16.80, +6.88])),
         "OUTER": (np.array([-15.97, +7.60]), np.array([-15.97, -7.60])),
     }
 
@@ -453,10 +477,10 @@ def build_three_loop_graph_arrays(
     edge_pts_3d: List[np.ndarray] = [
         raw_lanes[("SPINE", 0)],  # 0: SPINE_S
         raw_lanes[("SPINE", 1)],  # 1: SPINE_N
-        raw_lanes[("EAST", 0)],   # 2: EAST_CCW
-        raw_lanes[("EAST", 1)],   # 3: EAST_CW
-        raw_lanes[("WEST", 0)],   # 4: WEST_CW
-        raw_lanes[("WEST", 1)],   # 5: WEST_CCW
+        raw_lanes[("EAST", 0)],  # 2: EAST_CCW
+        raw_lanes[("EAST", 1)],  # 3: EAST_CW
+        raw_lanes[("WEST", 0)],  # 4: WEST_CW
+        raw_lanes[("WEST", 1)],  # 5: WEST_CCW
         raw_lanes[("OUTER", 0)],  # 6: OUTER_CW
         raw_lanes[("OUTER", 1)],  # 7: OUTER_CCW
     ]
@@ -471,6 +495,8 @@ def build_three_loop_graph_arrays(
     route_connector_end_idx = np.zeros(NUM_ROUTES, dtype=np.int64)
     route_handoff_idx = np.zeros(NUM_ROUTES, dtype=np.int64)
     route_next_edge = np.zeros(NUM_ROUTES, dtype=np.int64)
+    route_zs: List[np.ndarray] = []
+    route_pitches: List[np.ndarray] = []
 
     for e_in in range(NUM_EDGES):
         pts_in = edge_pts_3d[e_in]
@@ -489,13 +515,29 @@ def build_three_loop_graph_arrays(
             full_3d = np.vstack([pts_in, conn_3d[1:-1], tail_slice])
             wp_yaw, kappa = _compute_wp_yaw_and_kappa(full_3d[:, :2])
 
+            # Smooth wheelbase-scale climb angle alpha (k=16 WPs ~ 0.33m total span)
+            n_pts = len(full_3d)
+            idx_arr = np.arange(n_pts)
+            k_chord = 16
+            i_prev = np.clip(idx_arr - k_chord, 0, n_pts - 1)
+            i_next = np.clip(idx_arr + k_chord, 0, n_pts - 1)
+            dz = full_3d[i_next, 2] - full_3d[i_prev, 2]
+            dxy_norm = np.linalg.norm(
+                full_3d[i_next, :2] - full_3d[i_prev, :2], axis=1
+            )
+            pitch_arr = np.arctan2(dz, np.maximum(dxy_norm, 1e-4)).astype(np.float32)
+
             edge_end = len(pts_in) - 1
             conn_end = len(pts_in) + len(conn_3d) - 2
             handoff = min(conn_end + handoff_pts, len(full_3d) - 1)
 
-            wps_3 = np.column_stack([full_3d[:, 0], full_3d[:, 1], wp_yaw]).astype(np.float32)
+            wps_3 = np.column_stack([full_3d[:, 0], full_3d[:, 1], wp_yaw]).astype(
+                np.float32
+            )
             route_polylines.append(wps_3)
             route_kappas.append(kappa)
+            route_zs.append(full_3d[:, 2].astype(np.float32))
+            route_pitches.append(pitch_arr)
             route_lengths[rid] = len(full_3d)
             route_edge_end_idx[rid] = edge_end
             route_connector_end_idx[rid] = conn_end
@@ -505,12 +547,18 @@ def build_three_loop_graph_arrays(
     max_len = int(route_lengths.max())
     padded_wps = np.zeros((NUM_ROUTES, max_len, 3), dtype=np.float32)
     padded_kappa = np.zeros((NUM_ROUTES, max_len), dtype=np.float32)
+    padded_z = np.zeros((NUM_ROUTES, max_len), dtype=np.float32)
+    padded_pitch = np.zeros((NUM_ROUTES, max_len), dtype=np.float32)
     for rid in range(NUM_ROUTES):
         L = int(route_lengths[rid])
         padded_wps[rid, :L] = route_polylines[rid]
         padded_wps[rid, L:] = route_polylines[rid][-1]
         padded_kappa[rid, :L] = route_kappas[rid]
         padded_kappa[rid, L:] = 0.0
+        padded_z[rid, :L] = route_zs[rid]
+        padded_z[rid, L:] = route_zs[rid][-1]
+        padded_pitch[rid, :L] = route_pitches[rid]
+        padded_pitch[rid, L:] = 0.0
 
     # Extract verified 3D curriculum spawns (x, y, z, phys_yaw, edge_id, weight)
     spawn_rows: List[List[float]] = []
@@ -523,7 +571,14 @@ def build_three_loop_graph_arrays(
         # Match SECTOR_DEFS convention: spawn_yaw == tangent_yaw (obs_yaw = spawn_yaw + pi == wp_yaw)
         tan_y = math.atan2(float(dxy[1]), float(dxy[0]))
         spawn_rows.append(
-            [float(p[0]), float(p[1]), float(p[2]), float(tan_y), float(e_id), float(weight)]
+            [
+                float(p[0]),
+                float(p[1]),
+                float(p[2]),
+                float(tan_y),
+                float(e_id),
+                float(weight),
+            ]
         )
     spawns_arr = np.asarray(spawn_rows, dtype=np.float32)
 
@@ -532,6 +587,8 @@ def build_three_loop_graph_arrays(
         "ds": np.array([ds], dtype=np.float32),
         "route_waypoints": padded_wps,
         "route_curvatures": padded_kappa,
+        "route_z": padded_z,
+        "route_pitch": padded_pitch,
         "route_lengths": route_lengths,
         "route_edge_end_idx": route_edge_end_idx,
         "route_connector_end_idx": route_connector_end_idx,
@@ -544,7 +601,9 @@ def build_three_loop_graph_arrays(
 class ThreeLoopGraph:
     """Device-resident 3-Loop Directed Road Graph tensors for vectorized 48-env RL."""
 
-    def __init__(self, arrays: Dict[str, np.ndarray], device: str | torch.device = "cpu"):
+    def __init__(
+        self, arrays: Dict[str, np.ndarray], device: str | torch.device = "cpu"
+    ):
         self.device = torch.device(device)
         self.ds: float = float(arrays["ds"][0])
         self.route_waypoints = torch.tensor(
@@ -554,6 +613,18 @@ class ThreeLoopGraph:
         self.route_curvatures = torch.tensor(
             arrays["route_curvatures"], device=self.device, dtype=torch.float32
         ).contiguous()
+        if "route_z" in arrays:
+            self.route_z = torch.tensor(
+                arrays["route_z"], device=self.device, dtype=torch.float32
+            ).contiguous()
+        else:
+            self.route_z = torch.zeros_like(self.route_curvatures)
+        if "route_pitch" in arrays:
+            self.route_pitch = torch.tensor(
+                arrays["route_pitch"], device=self.device, dtype=torch.float32
+            ).contiguous()
+        else:
+            self.route_pitch = torch.zeros_like(self.route_curvatures)
         self.route_lengths = torch.tensor(
             arrays["route_lengths"], device=self.device, dtype=torch.long
         ).contiguous()
@@ -575,6 +646,76 @@ class ThreeLoopGraph:
         # Cumulative probability thresholds for spawn sampling
         w = self.spawns[:, 5]
         self.spawn_cdf = torch.cumsum(w / torch.clamp(w.sum(), min=1e-8), dim=0)
+
+
+def sample_route_pose_3d(
+    graph: ThreeLoopGraph,
+    route_ids: torch.Tensor,
+    s_m: torch.Tensor,
+    h_origin: float = 0.077,
+) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Sample smooth 3D pose `(pos_local_3d, quat_wxyz, travel_yaw)` along `graph` routes.
+
+    Returns `+X` nose-forward orientation (`travel_yaw = wrap(wp_yaw - pi)`) with right-handed
+    Z-up climb pitch `theta_y = -alpha` (`q = q_z(yaw) * q_y(-alpha)`) and road-normal lift
+    `h_origin` (`0.077 m` wheel-bottom to chassis origin). Supports arbitrary tensor batch shapes.
+    """
+    orig_shape = route_ids.shape
+    rids = route_ids.reshape(-1).long().clamp(0, NUM_ROUTES - 1)
+    max_idx = (graph.route_lengths[rids] - 1).to(dtype=torch.float32)
+    idx_f = torch.clamp(
+        s_m.reshape(-1).to(device=graph.device, dtype=torch.float32) / graph.ds,
+        min=torch.zeros_like(max_idx),
+        max=max_idx,
+    )
+    i0 = torch.floor(idx_f).long()
+    i1 = torch.minimum(i0 + 1, graph.route_lengths[rids] - 1)
+    frac = idx_f - i0.to(dtype=torch.float32)
+
+    wp0 = graph.route_waypoints[rids, i0]
+    wp1 = graph.route_waypoints[rids, i1]
+    x = wp0[:, 0] + frac * (wp1[:, 0] - wp0[:, 0])
+    y = wp0[:, 1] + frac * (wp1[:, 1] - wp0[:, 1])
+
+    z0 = graph.route_z[rids, i0]
+    z1 = graph.route_z[rids, i1]
+    z = z0 + frac * (z1 - z0)
+
+    p0 = graph.route_pitch[rids, i0]
+    p1 = graph.route_pitch[rids, i1]
+    alpha = p0 + frac * (p1 - p0)
+
+    # Convert legacy rear-wing wp_yaw to +X nose-forward travel heading with circular interpolation
+    y0 = wp0[:, 2] - math.pi
+    y1 = wp1[:, 2] - math.pi
+    dyaw = torch.atan2(torch.sin(y1 - y0), torch.cos(y1 - y0))
+    travel_yaw = torch.atan2(
+        torch.sin(y0 + frac * dyaw), torch.cos(y0 + frac * dyaw)
+    )
+
+    # Road surface normal for climb angle alpha along travel_yaw (roll = 0)
+    sin_a = torch.sin(alpha)
+    cos_a = torch.cos(alpha)
+    cos_y = torch.cos(travel_yaw)
+    sin_y = torch.sin(travel_yaw)
+    px = x + h_origin * (-sin_a * cos_y)
+    py = y + h_origin * (-sin_a * sin_y)
+    pz = z + h_origin * cos_a
+
+    # Compose q = q_z(travel_yaw) * q_y(theta_y = -alpha) in WXYZ
+    theta_y = -alpha
+    cy = torch.cos(0.5 * travel_yaw)
+    sy = torch.sin(0.5 * travel_yaw)
+    cp = torch.cos(0.5 * theta_y)
+    sp = torch.sin(0.5 * theta_y)
+    qw = cy * cp
+    qx = -sy * sp
+    qy = cy * sp
+    qz = sy * cp
+
+    pos_3d = torch.stack([px, py, pz], dim=-1).view(*orig_shape, 3)
+    quat = torch.stack([qw, qx, qy, qz], dim=-1).view(*orig_shape, 4)
+    return pos_3d, quat, travel_yaw.view(*orig_shape)
 
 
 _THREE_LOOP_GRAPH_CACHE: Dict[str, ThreeLoopGraph] = {}
@@ -601,7 +742,8 @@ def load_three_loop_graph(
     if not force_rebuild and os.path.isfile(cache_path) and os.path.isfile(bounds_path):
         try:
             src_mtime = max(
-                os.path.getmtime(bounds_path), os.path.getmtime(os.path.abspath(__file__))
+                os.path.getmtime(bounds_path),
+                os.path.getmtime(os.path.abspath(__file__)),
             )
             if os.path.getmtime(cache_path) >= src_mtime:
                 loaded = np.load(cache_path)
@@ -609,6 +751,8 @@ def load_three_loop_graph(
                     "version" in loaded
                     and int(loaded["version"][0]) == GRAPH_CACHE_VERSION
                     and "route_waypoints" in loaded
+                    and "route_z" in loaded
+                    and "route_pitch" in loaded
                     and "spawns" in loaded
                 ):
                     arrays = {k: loaded[k] for k in loaded.files}

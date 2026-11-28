@@ -37,7 +37,7 @@ import enum
 import math
 import os
 import sys
-from typing import Optional
+from typing import Any, Dict, Optional
 
 import torch
 
@@ -71,17 +71,14 @@ def _parse_enable_go_signal_env() -> bool:
     )
 
 
-def _parse_dwell_steps_env(default: int = 40) -> int:
-    """Parse ARCPRO_STOP_DWELL_STEPS if set to a positive integer, else return default."""
-    raw = os.environ.get("ARCPRO_STOP_DWELL_STEPS", "").strip()
-    if raw:
-        try:
-            val = int(raw)
-            if val > 0:
-                return val
-        except ValueError:
-            pass
-    return default
+def _parse_intersection_server_env() -> bool:
+    """Return True iff ARCPRO_INTERSECTION_SERVER is set to a truthy value (Phase 03)."""
+    return os.environ.get("ARCPRO_INTERSECTION_SERVER", "0").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    )
 
 
 def _parse_dwell_range_env(
@@ -130,12 +127,13 @@ def default_arcpro_detector_config() -> StopLineDetectorConfig:
         horizontal_aperture=6.06,
         focal_length=1.93,
         camera_height_m=0.18,
-        camera_pitch_rad=2.0 * math.atan2(0.1305, 0.9914),  # 0.261759 rad (15.0 deg downward)
-        roi_top_ratio=0.45,          # row 100 (below horizon row 92.9; covers d_cam in [0.06m, 1.80m])
+        camera_pitch_rad=2.0
+        * math.atan2(0.1305, 0.9914),  # 0.261759 rad (15.0 deg downward)
+        roi_top_ratio=0.45,  # row 100 (below horizon row 92.9; covers d_cam in [0.06m, 1.80m])
         white_threshold=200,
-        min_line_width_px=32,        # 0.407m lane spans 35.4px at d=0.80m, 54.8px at d=0.50m, 60.3px at d=0.45m
-        max_line_thickness_px=40,    # 4.4cm bar spans 2.4px at d=0.45m up to 37.9px at d=0.08m
-        min_fraction=0.15,           # 33.6px / 224px (0.407m lane is 0.158 of width at d=0.80m, 0.269 at d=0.45m)
+        min_line_width_px=32,  # 0.407m lane spans 35.4px at d=0.80m, 54.8px at d=0.50m, 60.3px at d=0.45m
+        max_line_thickness_px=40,  # 4.4cm bar spans 2.4px at d=0.45m up to 37.9px at d=0.08m
+        min_fraction=0.15,  # 33.6px / 224px (0.407m lane is 0.158 of width at d=0.80m, 0.269 at d=0.45m)
         min_confidence=0.3,
     )
 
@@ -147,7 +145,7 @@ class _State(enum.IntEnum):
 
 
 class GoSignalManager:
-    """Per-env FSM driven by VisualStopLineDetector."""
+    """Per-env stop-bar FSM driven by VisualStopLineDetector and optional IntersectionAdapter."""
 
     def __init__(
         self,
@@ -160,12 +158,17 @@ class GoSignalManager:
         stop_prob: Optional[float] = None,
         depart_clear_steps: int = 15,
         enabled: Optional[bool] = None,
+        use_server: Optional[bool] = None,
+        adapter: Optional[Any] = None,
     ):
         self.num_envs = num_envs
         self.device = device
         detector_config = detector_config or default_arcpro_detector_config()
         self.detector = VisualStopLineDetector(detector_config)
         self.stop_distance_threshold = stop_distance_threshold
+        self._explicit_dwell: bool = (dwell_steps is not None) or bool(
+            os.environ.get("ARCPRO_STOP_DWELL_STEPS", "").strip()
+        )
         if dwell_steps is not None:
             self.dwell_steps = int(dwell_steps)
             self.dwell_min = self.dwell_steps
@@ -181,11 +184,18 @@ class GoSignalManager:
             self.dwell_max = int(max(d_min, d_max))
             self.dwell_steps = self.dwell_min
             self.stop_prob = (
-                float(stop_prob) if stop_prob is not None else _parse_stop_prob_env(0.75)
+                float(stop_prob)
+                if stop_prob is not None
+                else _parse_stop_prob_env(0.75)
             )
         self.depart_clear_steps = depart_clear_steps
         self._explicit_enabled: Optional[bool] = enabled
         self._enabled: bool = bool(enabled) if enabled is not None else True
+        self._explicit_use_server: Optional[bool] = use_server
+        self._use_server: bool = (
+            bool(use_server) if use_server is not None else (adapter is not None)
+        )
+        self.adapter: Optional[Any] = adapter
 
         self.state = torch.zeros(num_envs, dtype=torch.long, device=device)
         self.dwell_counter = torch.zeros(num_envs, dtype=torch.long, device=device)
@@ -203,18 +213,46 @@ class GoSignalManager:
         self.go_signal = torch.ones(num_envs, dtype=torch.float32, device=device)
 
     def is_enabled(self) -> bool:
-        """Return True when the visual stop-line FSM is active."""
+        """Return True when the visual stop-line FSM or Phase 03 server arbiter is active."""
         if self._explicit_enabled is not None:
             return self._enabled
-        return self._enabled
+        return self._enabled or self._use_server
+
+    def is_server_mode(self) -> bool:
+        """Return True when Phase 03 IntersectionAdapter closed-loop arbitration is active."""
+        return self.is_enabled() and self._use_server
+
+    def set_server_mode(
+        self, enabled: Optional[bool], adapter: Optional[Any] = None
+    ) -> None:
+        """Enable/disable Phase 03 IntersectionAdapter composition (None syncs from env)."""
+        self._explicit_use_server = enabled
+        self._use_server = (
+            bool(enabled) if enabled is not None else _parse_intersection_server_env()
+        )
+        if adapter is not None:
+            self.adapter = adapter
+
+    def _get_or_create_adapter(self) -> Any:
+        if self.adapter is None:
+            try:
+                from mdp.intersection_adapter import get_intersection_adapter
+            except ImportError:
+                from arcproLab.mdp.intersection_adapter import get_intersection_adapter
+            self.adapter = get_intersection_adapter(
+                num_envs=self.num_envs, device=self.device
+            )
+        return self.adapter
 
     def set_enabled(self, enabled: Optional[bool]) -> None:
-        """Explicitly enable/disable the FSM (or pass None to sync from ARCPRO_ENABLE_GO_SIGNAL)."""
+        """Explicitly enable/disable the FSM (or pass None to sync from env vars)."""
         self._explicit_enabled = enabled
         self._enabled = (
             bool(enabled) if enabled is not None else _parse_enable_go_signal_env()
         )
-        if not self._enabled:
+        if enabled is None and self._explicit_use_server is None:
+            self._use_server = _parse_intersection_server_env()
+        if not self.is_enabled():
             self.state.fill_(int(_State.APPROACH))
             self.dwell_counter.zero_()
             self.target_dwell_steps.fill_(self.dwell_steps)
@@ -223,9 +261,11 @@ class GoSignalManager:
             self.last_detected.fill_(False)
             self._stopped_in_zone.fill_(False)
             self.go_signal.fill_(1.0)
+            if self.adapter is not None:
+                self.adapter.reset(range(self.num_envs))
 
     def reset(self, env_ids: torch.Tensor) -> None:
-        """Zero out FSM state for the given env_ids (called on env reset)."""
+        """Zero out FSM state and clear server reservations for the given env_ids."""
         self.state[env_ids] = int(_State.APPROACH)
         self.dwell_counter[env_ids] = 0
         self.target_dwell_steps[env_ids] = self.dwell_steps
@@ -234,21 +274,18 @@ class GoSignalManager:
         self.last_detected[env_ids] = False
         self._stopped_in_zone[env_ids] = False
         self.go_signal[env_ids] = 1.0
+        if self.adapter is not None:
+            self.adapter.reset(env_ids)
 
     def update(
         self,
         images: Optional[torch.Tensor],
         active_mask: Optional[torch.Tensor] = None,
+        server_context: Optional[Dict[str, Any]] = None,
     ) -> torch.Tensor:
-        """Run detector + vectorized FSM step for every env. Returns the go_signal tensor.
-
-        `images` is (N, H, W, 3) uint8 — the same tensor `get_image_uint8`
-        produces. cv2 needs CPU numpy so we read only active approach/depart
-        frames to CPU once per step, run cv2 detection on CPU, and execute the
-        FSM state update vectorized on `self.device` without per-env GPU-CPU
-        `.item()` syncs.
-        """
-        if not self.is_enabled() or images is None:
+        """Run detector + vectorized FSM step (and optional Phase 03 server arbiter)."""
+        server_mode = self.is_server_mode()
+        if not self.is_enabled() or (images is None and not server_mode):
             return self.go_signal
 
         if active_mask is not None:
@@ -272,7 +309,7 @@ class GoSignalManager:
             (self.num_envs,), float("nan"), dtype=torch.float32, device=self.device
         )
 
-        if bool(needs_vision.any().item()):
+        if images is not None and bool(needs_vision.any().item()):
             active_indices = torch.nonzero(needs_vision, as_tuple=False).view(-1)
             imgs_cpu = images[active_indices].detach().cpu().numpy()
             det_list = []
@@ -289,29 +326,53 @@ class GoSignalManager:
             dist_t[active_indices] = torch.tensor(
                 dist_list, dtype=torch.float32, device=self.device
             )
+        elif images is None and server_mode and server_context is not None:
+            sb_mask = server_context.get("stop_bar_mask")
+            if isinstance(sb_mask, torch.Tensor):
+                detected_t = (
+                    sb_mask.to(device=self.device, dtype=torch.bool).view(self.num_envs)
+                    & effective_active
+                )
+                dist_t = torch.where(detected_t, torch.full_like(dist_t, 0.25), dist_t)
 
-        # APPROACH transitions (with one-shot per-approach stochastic red/green gate)
         candidate_stop = (
             is_approach
             & effective_active
             & detected_t
             & (dist_t < self.stop_distance_threshold)
         )
-        if self.stop_prob >= 1.0:
+
+        if server_mode:
+            adapter = self._get_or_create_adapter()
+            server_go = adapter.step_from_context(
+                active_mask=active_mask,
+                is_stop=is_stop,
+                candidate_stop=candidate_stop,
+                context=server_context,
+            )
+            trigger_stop = candidate_stop & (server_go < 0.5)
+        elif self.stop_prob >= 1.0:
+            server_go = None
             trigger_stop = candidate_stop
         elif self.stop_prob <= 0.0:
+            server_go = None
             trigger_stop = torch.zeros_like(candidate_stop)
         else:
+            server_go = None
             rand_u = torch.rand(self.num_envs, device=self.device)
             trigger_stop = candidate_stop & (rand_u < self.stop_prob)
 
         if active_mask is not None:
-            # Latch _stopped_in_zone on candidate_stop (both red stop AND 25% green wave pass-through)
-            # so a green-wave pass-through does not re-roll the stop dice on the next frame.
-            self._stopped_in_zone = (self._stopped_in_zone | candidate_stop) & active_mask
+            # Latch _stopped_in_zone on candidate_stop (both red stop AND green wave pass-through)
+            # so a green-wave pass-through does not re-roll or re-trigger on the next frame.
+            self._stopped_in_zone = (
+                self._stopped_in_zone | candidate_stop
+            ) & active_mask
 
         if bool(trigger_stop.any().item()):
-            if self.dwell_max > self.dwell_min:
+            if server_mode and not self._explicit_dwell:
+                sampled_dwell = torch.ones_like(self.target_dwell_steps)
+            elif self.dwell_max > self.dwell_min:
                 sampled_dwell = torch.randint(
                     self.dwell_min,
                     self.dwell_max + 1,
@@ -320,9 +381,7 @@ class GoSignalManager:
                     device=self.device,
                 )
             else:
-                sampled_dwell = torch.full_like(
-                    self.target_dwell_steps, self.dwell_min
-                )
+                sampled_dwell = torch.full_like(self.target_dwell_steps, self.dwell_min)
             self.target_dwell_steps = torch.where(
                 trigger_stop, sampled_dwell, self.target_dwell_steps
             )
@@ -330,6 +389,8 @@ class GoSignalManager:
         # STOP transitions
         next_dwell = self.dwell_counter + 1
         finish_stop = is_stop & (next_dwell >= self.target_dwell_steps)
+        if server_go is not None:
+            finish_stop = finish_stop & (server_go >= 0.5)
         stay_stop = is_stop & (~finish_stop)
 
         # DEPART transitions
@@ -338,7 +399,9 @@ class GoSignalManager:
             torch.zeros_like(self.depart_clear_counter),
             self.depart_clear_counter + 1,
         )
-        finish_depart = is_depart & (~detected_t) & (next_clear >= self.depart_clear_steps)
+        finish_depart = (
+            is_depart & (~detected_t) & (next_clear >= self.depart_clear_steps)
+        )
 
         # Apply state updates atomically
         new_state = self.state.clone()
@@ -389,40 +452,6 @@ class GoSignalManager:
         self.last_detected = detected_t
         return self.go_signal
 
-    def _step_env(self, i: int, detected: bool, distance_m: float) -> None:
-        """Single-env transition helper retained for unit-test compatibility."""
-        state = int(self.state[i].item())
-
-        if state == _State.APPROACH:
-            if detected and distance_m < self.stop_distance_threshold:
-                self.state[i] = int(_State.STOP)
-                self.dwell_counter[i] = 0
-                self.go_signal[i] = 0.0
-            else:
-                self.go_signal[i] = 1.0
-
-        elif state == _State.STOP:
-            self.dwell_counter[i] += 1
-            if int(self.dwell_counter[i].item()) >= self.dwell_steps:
-                self.state[i] = int(_State.DEPART)
-                self.depart_clear_counter[i] = 0
-                self.go_signal[i] = 1.0
-            else:
-                self.go_signal[i] = 0.0
-
-        elif state == _State.DEPART:
-            if not detected:
-                self.depart_clear_counter[i] += 1
-                if int(self.depart_clear_counter[i].item()) >= self.depart_clear_steps:
-                    self.state[i] = int(_State.APPROACH)
-                    self.depart_clear_counter[i] = 0
-            else:
-                self.depart_clear_counter[i] = 0
-            self.go_signal[i] = 1.0
-
-        self.last_distance[i] = distance_m
-        self.last_detected[i] = detected
-
 
 # Singleton accessor — same pattern as TrackManager.
 _GO_SIGNAL_MANAGER: Optional[GoSignalManager] = None
@@ -440,7 +469,9 @@ def get_go_signal_manager(num_envs: int, device: str) -> GoSignalManager:
         _GO_SIGNAL_MANAGER.set_enabled(None)
     elif _GO_SIGNAL_MANAGER._explicit_enabled is None:
         _GO_SIGNAL_MANAGER._enabled = _parse_enable_go_signal_env()
-        if not _GO_SIGNAL_MANAGER._enabled:
+        if _GO_SIGNAL_MANAGER._explicit_use_server is None:
+            _GO_SIGNAL_MANAGER._use_server = _parse_intersection_server_env()
+        if not _GO_SIGNAL_MANAGER.is_enabled():
             _GO_SIGNAL_MANAGER.set_enabled(None)
     return _GO_SIGNAL_MANAGER
 
@@ -449,4 +480,3 @@ import sys as _sys  # noqa: E402
 
 _sys.modules.setdefault("mdp.go_signal_manager", _sys.modules[__name__])
 _sys.modules.setdefault("arcproLab.mdp.go_signal_manager", _sys.modules[__name__])
-

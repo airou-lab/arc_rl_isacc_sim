@@ -99,6 +99,23 @@ parser.add_argument(
     default=False,
     help="Enable Phase 02 GoSignalManager stop-bar FSM (ARCPRO_ENABLE_GO_SIGNAL=1)",
 )
+parser.add_argument(
+    "--enable_depth",
+    "--enable-depth",
+    dest="enable_depth",
+    action="store_true",
+    default=False,
+    help="Enable M007 32-bin forward depth corridor perception (ARCPRO_ENABLE_DEPTH=1)",
+)
+parser.add_argument(
+    "--traffic_stage",
+    "--traffic-stage",
+    dest="traffic_stage",
+    type=int,
+    default=None,
+    choices=[0, 1, 2, 3],
+    help="Enable M007 kinematic traffic curriculum stage (0..3)",
+)
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
 app_launcher = AppLauncher(args_cli)
@@ -116,6 +133,7 @@ elif (
     or args_cli.multi_branch
     or args_cli.allowed_tokens
     or args_cli.edge is not None
+    or (args_cli.traffic_stage is not None and args_cli.traffic_stage > 0)
 ):
     os.environ["ARCPRO_THREE_LOOP_GRAPH"] = "1"
     os.environ["ARCPRO_RANDOMIZE_TURN_TOKENS"] = "1"
@@ -125,6 +143,10 @@ if args_cli.edge is not None:
     os.environ["ARCPRO_FORCE_EDGE"] = str(args_cli.edge)
 if args_cli.enable_go_signal:
     os.environ["ARCPRO_ENABLE_GO_SIGNAL"] = "1"
+if args_cli.enable_depth:
+    os.environ["ARCPRO_ENABLE_DEPTH"] = "1"
+if args_cli.traffic_stage is not None:
+    os.environ["ARCPRO_TRAFFIC_STAGE"] = str(int(args_cli.traffic_stage))
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 ROOT_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
@@ -252,6 +274,10 @@ try:
     env_cfg = ARCProEnvCfg()
     env_cfg.scene.num_envs = args_cli.num_envs
     env_cfg.enable_cameras = True
+    if args_cli.enable_depth:
+        env_cfg.enable_depth = True
+    if args_cli.traffic_stage is not None:
+        env_cfg.traffic_stage = int(args_cli.traffic_stage)
     env_cfg.__post_init__()
 
     print("Instantiating ManagerBasedRLEnv...")
@@ -416,7 +442,8 @@ try:
                     dist_y_val = base_unwrapped.extras.get(
                         "dist_y", torch.ones(obs.shape[0], device=env.device) * 0.20
                     )
-                    token_straight = torch.abs(obs[:, -12]) < 0.1
+                    tel_start = 25088 if obs.shape[1] >= 25100 else 0
+                    token_straight = torch.abs(obs[:, tel_start]) < 0.1
                     geom_straight = torch.abs(kappa_val) < 0.15
                     safe_boundary = (
                         dist_w_val > 0.14

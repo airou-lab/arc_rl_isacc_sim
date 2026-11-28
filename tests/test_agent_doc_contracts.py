@@ -196,7 +196,9 @@ def test_sentinel_logging_writes_jsonl_not_clearset_db(tmp_path, monkeypatch):
 def test_ignore_and_reward_history_hygiene():
     """Verify root `.ignore` excludes bulk dirs/binaries and reward history has unique issue numbers."""
     ignore_path = ROOT_DIR / ".ignore"
-    assert ignore_path.is_file(), "Root .ignore file is required for clean ripgrep searches"
+    assert ignore_path.is_file(), (
+        "Root .ignore file is required for clean ripgrep searches"
+    )
     ignore_lines = {
         line.strip()
         for line in ignore_path.read_text(encoding="utf-8").splitlines()
@@ -217,7 +219,9 @@ def test_ignore_and_reward_history_hygiene():
         "*.db",
     }
     missing_ignores = required_ignores - ignore_lines
-    assert not missing_ignores, f"Root .ignore missing required exclusions: {sorted(missing_ignores)}"
+    assert not missing_ignores, (
+        f"Root .ignore missing required exclusions: {sorted(missing_ignores)}"
+    )
 
     history_path = ROOT_DIR / ".planning" / "reward_tuning_history.md"
     assert history_path.is_file()
@@ -234,12 +238,15 @@ def test_start_tmux_training_cli_flag_parsing_and_phase02_doc_contracts(tmp_path
     """
     spec_01b = ROOT_DIR / ".planning" / "phases" / "M006-01B-SPEC.md"
     spec_02 = ROOT_DIR / ".planning" / "phases" / "M006-02-SPEC.md"
+    spec_03 = ROOT_DIR / ".planning" / "phases" / "M006-03-SPEC.md"
     assert spec_01b.is_file(), f"Missing spec file: {spec_01b}"
     assert spec_02.is_file(), f"Missing spec file: {spec_02}"
+    assert spec_03.is_file(), f"Missing spec file: {spec_03}"
 
     agents_md = (ROOT_DIR / "AGENTS.md").read_text(encoding="utf-8")
     assert "M006-01B-SPEC.md" in agents_md, "AGENTS.md must reference M006-01B-SPEC.md"
     assert "M006-02-SPEC.md" in agents_md, "AGENTS.md must reference M006-02-SPEC.md"
+    assert "M006-03-SPEC.md" in agents_md, "AGENTS.md must reference M006-03-SPEC.md"
 
     launcher = ROOT_DIR / "start_tmux_training.sh"
     assert launcher.is_file()
@@ -278,7 +285,7 @@ def test_start_tmux_training_cli_flag_parsing_and_phase02_doc_contracts(tmp_path
         "start_tmux_training.sh must reject unknown flags before invoking tmux kill-session!"
     )
 
-    # 2. Combined Stage 2 + resume + reset_log_std + enable_go_signal must preserve EXPLICIT_CKPT
+    # 2. Combined Stage 2 + resume + reset_log_std + enable_go_signal + phase3 must preserve flags
     ok_res = subprocess.run(
         [
             "bash",
@@ -288,7 +295,7 @@ def test_start_tmux_training_cli_flag_parsing_and_phase02_doc_contracts(tmp_path
             "/tmp/fake.pt",
             "--reset_log_std",
             "-0.5",
-            "--enable_go_signal",
+            "--phase3",
         ],
         cwd=str(tmp_path),
         env=env,
@@ -304,4 +311,42 @@ def test_start_tmux_training_cli_flag_parsing_and_phase02_doc_contracts(tmp_path
     assert "--log_suffix m006_3loop" in recorded
     assert 'ARCPRO_ALLOWED_TOKENS="-1.0,0.0,1.0"' in recorded
     assert "ARCPRO_ENABLE_GO_SIGNAL=1" in recorded
+    assert "ARCPRO_INTERSECTION_SERVER=1" in recorded
 
+
+def test_policy_stack_imported_only_by_allowed_mdp_adapters():
+    """Enforce AGENTS.md contract: outside policy_stack/ and tests/, only go_signal_manager & intersection_adapter import policy_stack."""
+    allowed = {
+        (ARCPRO_LAB_DIR / "mdp" / "go_signal_manager.py").resolve(),
+        (ARCPRO_LAB_DIR / "mdp" / "intersection_adapter.py").resolve(),
+    }
+    policy_stack_root = (ARCPRO_LAB_DIR / "policy_stack").resolve()
+    violations: list[str] = []
+    for py_path in ARCPRO_LAB_DIR.rglob("*.py"):
+        resolved = py_path.resolve()
+        if policy_stack_root in resolved.parents or resolved in allowed:
+            continue
+        tree = ast.parse(resolved.read_text(encoding="utf-8"), filename=str(resolved))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ImportFrom) and node.module:
+                if (
+                    "policy_stack" in node.module
+                    or node.module == "agent"
+                    or node.module.startswith("agent.")
+                ):
+                    violations.append(
+                        f"{resolved.relative_to(ROOT_DIR)}:{node.lineno} ({node.module})"
+                    )
+            elif isinstance(node, ast.Import):
+                for alias in node.names:
+                    if (
+                        "policy_stack" in alias.name
+                        or alias.name == "agent"
+                        or alias.name.startswith("agent.")
+                    ):
+                        violations.append(
+                            f"{resolved.relative_to(ROOT_DIR)}:{node.lineno} ({alias.name})"
+                        )
+    assert not violations, (
+        f"Unauthorized imports from policy_stack/agent.*: {violations}"
+    )

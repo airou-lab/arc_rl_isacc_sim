@@ -84,7 +84,9 @@ def load_policy_weights(agent: Any, checkpoint_path: str) -> None:
     agent.set_mode("eval")
 
 
-def _extract_step_metrics(info_or_extras: Dict[str, Any]) -> Tuple[float, float, float, float, float]:
+def _extract_step_metrics(
+    info_or_extras: Dict[str, Any],
+) -> Tuple[float, float, float, float, float]:
     """Extract speed, white/yellow clearance (cm), waypoints, and lat_err (cm)."""
     if not info_or_extras:
         return 0.0, 0.0, 0.0, 0.0, 0.0
@@ -252,7 +254,9 @@ def evaluate_single_sector(
     }
 
 
-def execute_auto_heal(failed_sectors: List[int], audit_results: Dict[int, Any]) -> List[str]:
+def execute_auto_heal(
+    failed_sectors: List[int], audit_results: Dict[int, Any]
+) -> List[str]:
     """Dynamically rebalances 5-sector curriculum weights to auto-heal regressed sectors."""
     cfg = curr_cfg.get_curriculum_config()
     weights = list(cfg.get("sector_weights", [0.20, 0.20, 0.20, 0.20, 0.20]))
@@ -278,7 +282,9 @@ def execute_auto_heal(failed_sectors: List[int], audit_results: Dict[int, Any]) 
     return actions
 
 
-def log_to_cta(description: str, status: str, files_touched: str, output_summary: str) -> None:
+def log_to_cta(
+    description: str, status: str, files_touched: str, output_summary: str
+) -> None:
     """Log audit action to CTA SQLite DB via shared sentinel_utils helper."""
     log_to_cta_db(
         "AUDIT",

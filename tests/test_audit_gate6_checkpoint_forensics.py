@@ -66,9 +66,7 @@ def print_table(headers, rows):
     sep = "+-" + "-+-".join("-" * w for w in col_widths) + "-+"
     print(sep)
     header_line = (
-        "| "
-        + " | ".join(f"{h:<{col_widths[i]}}" for i, h in enumerate(headers))
-        + " |"
+        "| " + " | ".join(f"{h:<{col_widths[i]}}" for i, h in enumerate(headers)) + " |"
     )
     print(header_line)
     print(sep)
@@ -86,9 +84,7 @@ def audit_checkpoint(name: str, path: str):
     assert os.path.isfile(path), f"Checkpoint file missing: {path}"
     ckpt = torch.load(path, map_location="cpu", weights_only=False)
 
-    opt_state = ckpt.get("optimizer", ckpt.get("policy_optimizer", {})).get(
-        "state", {}
-    )
+    opt_state = ckpt.get("optimizer", ckpt.get("policy_optimizer", {})).get("state", {})
     step_param0 = None
     core_steps = []
     for k, v in opt_state.items():
@@ -138,7 +134,10 @@ def test_gate6_checkpoint_forensics(tmp_path):
             "policy": actor.state_dict(),
             "value": critic.state_dict(),
             "policy_optimizer": {
-                "state": {0: {"step": torch.tensor(100.0)}, 1: {"step": torch.tensor(100.0)}}
+                "state": {
+                    0: {"step": torch.tensor(100.0)},
+                    1: {"step": torch.tensor(100.0)},
+                }
             },
         },
         ckpt_file,

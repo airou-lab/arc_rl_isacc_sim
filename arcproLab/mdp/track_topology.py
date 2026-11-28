@@ -23,7 +23,9 @@ import torch
 # Ensure seamless dual-import aliasing (`mdp.track_topology` <-> `arcproLab.mdp.track_topology`)
 _MDP_DIR = os.path.dirname(os.path.abspath(__file__))
 _ARCPRO_DIR = os.path.dirname(_MDP_DIR)
-if ("omni" not in sys.modules or importlib.util.find_spec("isaaclab") is None) and "arcproLab" not in sys.modules:
+if (
+    "omni" not in sys.modules or importlib.util.find_spec("isaaclab") is None
+) and "arcproLab" not in sys.modules:
     _pkg = types.ModuleType("arcproLab")
     _pkg.__path__ = [_ARCPRO_DIR]
     sys.modules["arcproLab"] = _pkg
@@ -45,10 +47,14 @@ setattr(sys.modules["mdp"], "track_topology", sys.modules[__name__])
 # =============================================================================
 
 SECTOR_DEFS: Dict[int, Tuple[float, float, float]] = {
-    1: (-16.201, 5.500, -1.5708),     # West Runway South Start
-    2: (-16.204, -3.500, -1.5708),    # Corner 1 Runway Approach (~4m clean runway)
-    3: (-12.500, -7.100, 0.0000),     # Leg 2 Clean Straightaway East (NEVER -15.200 inside C1!)
-    4: (-7.000, -7.100, 0.0000),      # Leg 2 Intersection Approach
+    1: (-16.201, 5.500, -1.5708),  # West Runway South Start
+    2: (-16.204, -3.500, -1.5708),  # Corner 1 Runway Approach (~4m clean runway)
+    3: (
+        -12.500,
+        -7.100,
+        0.0000,
+    ),  # Leg 2 Clean Straightaway East (NEVER -15.200 inside C1!)
+    4: (-7.000, -7.100, 0.0000),  # Leg 2 Intersection Approach
     5: (-10.500, 7.100, 3.14159265),  # Top North Straightaway West & C4 Approach
 }
 
@@ -112,20 +118,50 @@ TELEMETRY_NAMES: Tuple[str, ...] = (
 )
 TELEMETRY_MIRROR_SIGNS: Tuple[float, ...] = (
     -1.0,  # 0: turn_token
-    1.0,   # 1: go_signal
-    1.0,   # 2: goal_dist
-    1.0,   # 3: speed
+    1.0,  # 1: go_signal
+    1.0,  # 2: goal_dist
+    1.0,  # 3: speed
     -1.0,  # 4: yaw_rate
     -1.0,  # 5: prev_steer
-    1.0,   # 6: prev_drive
+    1.0,  # 6: prev_drive
     -1.0,  # 7: lat_vel_b
     -1.0,  # 8: lat_err
     -1.0,  # 9: head_err
     -1.0,  # 10: lookahead_kappa
-    1.0,   # 11: distance
+    1.0,  # 11: distance
 )
 ACTION_MIRROR_SIGNS: Tuple[float, float] = (-1.0, 1.0)
 ACTOR_MASKED_TELEMETRY_INDICES: Tuple[int, ...] = (5, 6, 8, 9, 11)
+
+# Milestone M007 Phase 01: 32-Bin Geometry-Aware Depth Corridor Contract (Pure-CPU SSoT)
+DEPTH_BINS_DIM: int = 32
+DEPTH_ROI_ROWS: Tuple[int, int] = (72, 128)
+DEPTH_ROI_COLS: Tuple[int, int] = (45, 179)
+DEPTH_HFOV_HALF_DEG: float = 42.0
+DEPTH_CAM_HEIGHT_GROUND_M: float = 0.257  # 0.077m chassis origin + 0.18m bumper mount
+DEPTH_MIN_M: float = 0.20
+DEPTH_MAX_M: float = 5.00
+DEPTH_EXP_TAU_M: float = 1.00
+DEPTH_SLOPE_TAN_THRESH: float = 1.00  # tan(45 deg): rejects flat (0 deg) & OUTER hills (26.7 deg)
+
+# Milestone M007 Phase 03: Critic-Only Privileged Traffic Extension (6 slots appended to 12D -> 18D)
+CRITIC_TRAFFIC_DIM: int = 6
+CRITIC_TRAFFIC_NAMES: Tuple[str, ...] = (
+    "opp_in_lane",
+    "d_gap_lead_norm",
+    "v_rel_lead",
+    "ttc_inv",
+    "rss_violation_ratio",
+    "nearest_opp_lat_signed",
+)
+CRITIC_TRAFFIC_MIRROR_SIGNS: Tuple[float, ...] = (
+    1.0,  # 12: opp_in_lane
+    1.0,  # 13: d_gap_lead_norm
+    1.0,  # 14: v_rel_lead
+    1.0,  # 15: ttc_inv
+    1.0,  # 16: rss_violation_ratio
+    -1.0,  # 17: nearest_opp_lat_signed (flips sign under L/R mirror)
+)
 
 
 # =============================================================================
@@ -228,9 +264,9 @@ def in_stop_bar_approach(x: Any, y: Any, dist_g: Any = None) -> torch.Tensor:
     j18_e = (tx >= -15.40) & (tx <= -13.90) & (ty >= 6.88) & (ty <= 7.40)
     j18_w = (tx >= -18.05) & (tx <= -16.55) & (ty >= 6.35) & (ty <= 6.88)
     j18_n = (tx >= -16.50) & (tx <= -15.97) & (ty >= 7.45) & (ty <= 8.95)
-    rhd_arms = (
-        j55_n | j55_e | j55_w | j55_s | j18_s | j18_e | j18_w | j18_n
-    ) & (tg <= 1.25)
+    rhd_arms = (j55_n | j55_e | j55_w | j55_s | j18_s | j18_e | j18_w | j18_n) & (
+        tg <= 1.25
+    )
     return in_stop_bar(tx, ty, tg) | rhd_arms
 
 
@@ -313,7 +349,9 @@ def in_branch_permeable_gate(
     identically to the C2 stop bar (`(tg < 0.60) & (tx >= -6.50) & (tx <= -4.50) & (ty >= -7.50) & (ty <= -6.50)`).
     """
     tx, ty, tg = _prepare_xyg(x, y, dist_g)
-    base_stop_bar = (tg < 0.60) & (tx >= -6.50) & (tx <= -4.50) & (ty >= -7.50) & (ty <= -6.50)
+    base_stop_bar = (
+        (tg < 0.60) & (tx >= -6.50) & (tx <= -4.50) & (ty >= -7.50) & (ty <= -6.50)
+    )
     if turn_token is None and not multi_branch_active:
         return base_stop_bar
     is_non_left, _ = _prepare_token_mask(
@@ -401,7 +439,11 @@ def invalidate_step_cache(env: Any, env_ids: torch.Tensor | None = None) -> None
     device = getattr(env, "device", "cpu")
     if num_envs is not None:
         mask = env.extras.get("_track_dir_reset_mask", None)
-        if mask is None or not isinstance(mask, torch.Tensor) or mask.shape[0] != num_envs:
+        if (
+            mask is None
+            or not isinstance(mask, torch.Tensor)
+            or mask.shape[0] != num_envs
+        ):
             mask = torch.zeros(num_envs, dtype=torch.bool, device=device)
         if env_ids is None:
             mask[:] = True
@@ -459,10 +501,13 @@ def compute_step_road_state(
             "local_pos": local_pos,
             "x": local_pos[:, 0],
             "y": local_pos[:, 1],
-            "z": local_pos[:, 2] if local_pos.shape[1] >= 3 else torch.zeros_like(local_pos[:, 0]),
+            "z": local_pos[:, 2]
+            if local_pos.shape[1] >= 3
+            else torch.zeros_like(local_pos[:, 0]),
             "yaw": yaw,
             "raw_head_err": env.extras.get(
-                "raw_head_err", torch.zeros(num_envs, device=device, dtype=torch.float32)
+                "raw_head_err",
+                torch.zeros(num_envs, device=device, dtype=torch.float32),
             ),
             "lat_err": env.extras.get(
                 "lat_err", torch.zeros(num_envs, device=device, dtype=torch.float32)
@@ -474,16 +519,20 @@ def compute_step_road_state(
                 "kappa", torch.zeros(num_envs, device=device, dtype=torch.float32)
             ),
             "dist_y": env.extras.get(
-                "dist_y", torch.full((num_envs,), 0.21, device=device, dtype=torch.float32)
+                "dist_y",
+                torch.full((num_envs,), 0.21, device=device, dtype=torch.float32),
             ),
             "dist_w": env.extras.get(
-                "dist_w", torch.full((num_envs,), 0.21, device=device, dtype=torch.float32)
+                "dist_w",
+                torch.full((num_envs,), 0.21, device=device, dtype=torch.float32),
             ),
             "dist_g": env.extras.get(
-                "dist_g", torch.full((num_envs,), 10.0, device=device, dtype=torch.float32)
+                "dist_g",
+                torch.full((num_envs,), 10.0, device=device, dtype=torch.float32),
             ),
             "lookahead_kappa": env.extras.get(
-                "lookahead_kappa", torch.zeros(num_envs, device=device, dtype=torch.float32)
+                "lookahead_kappa",
+                torch.zeros(num_envs, device=device, dtype=torch.float32),
             ),
             "turn_token": env.extras.get(
                 "turn_token", torch.zeros(num_envs, device=device, dtype=torch.float32)
@@ -491,7 +540,8 @@ def compute_step_road_state(
             "branch_token": env.extras.get(
                 "branch_token",
                 env.extras.get(
-                    "turn_token", torch.zeros(num_envs, device=device, dtype=torch.float32)
+                    "turn_token",
+                    torch.zeros(num_envs, device=device, dtype=torch.float32),
                 ),
             ),
             "go_signal": env.extras.get(
@@ -545,15 +595,16 @@ def compute_step_road_state(
 
         mgr = get_go_signal_manager(num_envs=num_envs, device=device)
         is_mgr_enabled = mgr.is_enabled() if hasattr(mgr, "is_enabled") else True
+        is_server_mode = (
+            mgr.is_server_mode() if hasattr(mgr, "is_server_mode") else False
+        )
         should_step_go = (
             step_counter is None
             or env.extras.get("_go_signal_updated_step", None) != step_counter
         )
         if should_step_go and is_mgr_enabled:
             camera = (
-                env.scene.get("tiled_camera")
-                if hasattr(env.scene, "get")
-                else None
+                env.scene.get("tiled_camera") if hasattr(env.scene, "get") else None
             )
             if camera is None:
                 try:
@@ -569,14 +620,65 @@ def compute_step_road_state(
             ):
                 images = camera.data.output["rgb"]
             active_mask = in_stop_bar_approach(local_pos[:, 0], local_pos[:, 1], dist_g)
-            try:
-                go_signal = mgr.update(images, active_mask=active_mask).clone()
-            except TypeError:
-                go_signal = mgr.update(images).clone()
+            if is_server_mode:
+                try:
+                    try:
+                        from mdp.road_manager import get_road_manager as _get_rm
+                    except ImportError:
+                        from arcproLab.mdp.road_manager import (
+                            get_road_manager as _get_rm,
+                        )
+
+                    _rm = _get_rm(num_envs=num_envs, num_agents=1, device=device)
+                    _edge_ids = (
+                        _rm.get_current_edge_ids()
+                        if hasattr(_rm, "get_current_edge_ids")
+                        else None
+                    )
+                    _mission_tokens = (
+                        _rm.mission_tokens[:, 0]
+                        if hasattr(_rm, "mission_tokens")
+                        and getattr(_rm, "is_multi_branch_active", lambda: False)()
+                        else torch.full(
+                            (num_envs,), -1.0, device=device, dtype=torch.float32
+                        )
+                    )
+                    _just_exited = getattr(_rm, "just_exited", None)
+                except Exception:
+                    _edge_ids = None
+                    _mission_tokens = None
+                    _just_exited = None
+                try:
+                    _speed = env.scene[asset_name].data.root_lin_vel_b[:, 0].abs()
+                except Exception:
+                    _speed = torch.zeros(num_envs, device=device, dtype=torch.float32)
+                server_context = {
+                    "local_pos": local_pos,
+                    "yaw": yaw,
+                    "speed": _speed,
+                    "edge_ids": _edge_ids,
+                    "mission_tokens": _mission_tokens,
+                    "stop_bar_mask": in_stop_bar(
+                        local_pos[:, 0], local_pos[:, 1], dist_g
+                    ),
+                    "just_exited": _just_exited,
+                }
+                go_signal = mgr.update(
+                    images, active_mask=active_mask, server_context=server_context
+                ).clone()
+            else:
+                try:
+                    go_signal = mgr.update(images, active_mask=active_mask).clone()
+                except TypeError:
+                    go_signal = mgr.update(images).clone()
             if step_counter is not None:
                 env.extras["_go_signal_updated_step"] = step_counter
         else:
-            if not is_mgr_enabled and hasattr(mgr, "go_signal") and isinstance(mgr.go_signal, torch.Tensor):
+            if (
+                not is_mgr_enabled
+                and hasattr(mgr, "go_signal")
+                and isinstance(mgr.go_signal, torch.Tensor)
+            ):
                 mgr.go_signal.fill_(1.0)
             go_signal = mgr.go_signal.clone()
     except Exception:
@@ -654,9 +756,9 @@ def compute_step_road_state(
         )
         env.extras["_track_dir_reset_mask"] = None
     else:
-        computed_dir = torch.where(
-            torch.abs(raw_head_err) > 1.5708, -1.0, 1.0
-        ).to(device=device, dtype=torch.float32)
+        computed_dir = torch.where(torch.abs(raw_head_err) > 1.5708, -1.0, 1.0).to(
+            device=device, dtype=torch.float32
+        )
 
         if (
             "track_dir" not in env.extras
@@ -666,7 +768,10 @@ def compute_step_road_state(
             env.extras["track_dir"] = computed_dir
         else:
             reset_mask = env.extras.get("_track_dir_reset_mask", None)
-            if isinstance(reset_mask, torch.Tensor) and reset_mask.shape == computed_dir.shape:
+            if (
+                isinstance(reset_mask, torch.Tensor)
+                and reset_mask.shape == computed_dir.shape
+            ):
                 reset_or_switch = reset_mask | branch_switched_mask
                 env.extras["track_dir"] = torch.where(
                     reset_or_switch, computed_dir, env.extras["track_dir"]
@@ -725,6 +830,127 @@ def compute_step_road_state(
         else turn_token
     )
 
+    # 3. Opt-in M007 TrafficManager step (runs once per physics step BEFORE terminations & rewards)
+    traffic_stage = 0
+    try:
+        cfg_obj = getattr(env, "cfg", None)
+        traffic_stage = int(getattr(cfg_obj, "traffic_stage", 0) or 0)
+        if traffic_stage <= 0:
+            import os as _os
+
+            traffic_stage = max(
+                0, int(_os.environ.get("ARCPRO_TRAFFIC_STAGE", "0").strip() or "0")
+            )
+    except Exception:
+        traffic_stage = 0
+
+    is_go_bool = go_signal > 0.5
+    zeros_bool = torch.zeros(num_envs, device=device, dtype=torch.bool)
+    zeros_flt = torch.zeros(num_envs, device=device, dtype=torch.float32)
+    traffic_metrics: Dict[str, torch.Tensor] = {
+        "opp_in_lane": zeros_bool,
+        "d_gap_lead": torch.full((num_envs,), 3.0, device=device, dtype=torch.float32),
+        "v_lead": torch.norm(asset.data.root_lin_vel_b[:, :2], dim=1).to(
+            device=device, dtype=torch.float32
+        )
+        if hasattr(asset.data, "root_lin_vel_b")
+        else zeros_flt,
+        "v_rel_lead": zeros_flt,
+        "ttc_lead": torch.full((num_envs,), 10.0, device=device, dtype=torch.float32),
+        "rss_dist": torch.full((num_envs,), 0.25, device=device, dtype=torch.float32),
+        "rss_violation_ratio": zeros_flt,
+        "nearest_opp_lat_signed": zeros_flt,
+        "is_blocked_by_lead": zeros_bool,
+        "inter_car_collision": zeros_bool,
+        "min_inter_car_dist": torch.full(
+            (num_envs,), 100.0, device=device, dtype=torch.float32
+        ),
+    }
+
+    if traffic_stage > 0:
+        try:
+            try:
+                from mdp.traffic_manager import get_traffic_manager
+            except ImportError:
+                from arcproLab.mdp.traffic_manager import get_traffic_manager
+
+            should_step_traffic = (
+                step_counter is None
+                or env.extras.get("_traffic_updated_step", None) != step_counter
+            )
+            tr_mgr = get_traffic_manager(
+                num_envs=num_envs, stage=traffic_stage, device=device
+            )
+            if should_step_traffic:
+                ego_spd = (
+                    torch.norm(asset.data.root_lin_vel_b[:, :2], dim=1).to(
+                        device=device, dtype=torch.float32
+                    )
+                    if hasattr(asset.data, "root_lin_vel_b")
+                    else zeros_flt
+                )
+                ego_travel_yaw = torch.atan2(
+                    torch.sin(yaw - 3.14159265), torch.cos(yaw - 3.14159265)
+                )
+                wp_idx_now = (
+                    tm.last_indices
+                    if tm.last_indices is not None
+                    else torch.zeros(num_envs, device=device, dtype=torch.long)
+                )
+                step_dt = float(getattr(env, "step_dt", 0.02))
+                already_advanced = bool(
+                    env.extras.pop("_traffic_kinematics_pending_metrics", False)
+                )
+                if already_advanced:
+                    traffic_metrics = tr_mgr.compute_metrics(
+                        ego_pos_local=local_pos,
+                        ego_yaw=ego_travel_yaw,
+                        ego_speed=ego_spd,
+                        ego_route_ids=resolved_route_ids,
+                        ego_wp_idx=wp_idx_now,
+                    )
+                else:
+                    traffic_metrics = tr_mgr.step(
+                        dt=step_dt,
+                        ego_pos_local=local_pos,
+                        ego_yaw=ego_travel_yaw,
+                        ego_speed=ego_spd,
+                        ego_route_ids=resolved_route_ids,
+                        ego_wp_idx=wp_idx_now,
+                    )
+                    # Write updated kinematic opponent poses to USD scene if slots exist
+                    env_origins_3d = getattr(env.scene, "env_origins", None)
+                    if env_origins_3d is not None:
+                        env_ids_all = torch.arange(
+                            num_envs, device=device, dtype=torch.long
+                        )
+                        for k in range(tr_mgr.max_opponents):
+                            slot_name = f"traffic_{k}"
+                            try:
+                                opp_asset = env.scene[slot_name]
+                            except Exception:
+                                opp_asset = None
+                            if opp_asset is not None and hasattr(
+                                opp_asset, "write_root_pose_to_sim"
+                            ):
+                                pos_w = env_origins_3d + tr_mgr.pos_local[:, k, :]
+                                pose_7d = torch.cat(
+                                    [pos_w, tr_mgr.quat_wxyz[:, k, :]], dim=-1
+                                )
+                                opp_asset.write_root_pose_to_sim(
+                                    pose_7d, env_ids=env_ids_all
+                                )
+                if step_counter is not None:
+                    env.extras["_traffic_updated_step"] = step_counter
+            else:
+                for k_m in list(traffic_metrics.keys()):
+                    if k_m in env.extras:
+                        traffic_metrics[k_m] = env.extras[k_m]
+        except Exception:
+            pass
+
+    holding_legally = (~is_go_bool) | traffic_metrics["is_blocked_by_lead"]
+
     # Publish all canonical keys to env.extras
     env.extras["local_pos"] = local_pos
     env.extras["yaw"] = yaw
@@ -749,18 +975,26 @@ def compute_step_road_state(
     env.extras["exit_correct"] = exit_correct
     env.extras["just_exited"] = just_exited
     env.extras["junction_completions"] = junction_completions
+    env.extras["traffic_stage"] = traffic_stage
+    env.extras["holding_legally"] = holding_legally
+    for k_m, v_m in traffic_metrics.items():
+        env.extras[k_m] = v_m
 
     state_dict: Dict[str, torch.Tensor] = {
         "local_pos": local_pos,
         "x": local_pos[:, 0],
         "y": local_pos[:, 1],
-        "z": local_pos[:, 2] if local_pos.shape[1] >= 3 else torch.zeros_like(local_pos[:, 0]),
+        "z": local_pos[:, 2]
+        if local_pos.shape[1] >= 3
+        else torch.zeros_like(local_pos[:, 0]),
         "yaw": yaw,
         "raw_head_err": raw_head_err,
         "lat_err": lat_err,
         "head_err": head_err,
         "kappa": kappa,
         "dist_y": dist_y,
+        "holding_legally": holding_legally,
+        **traffic_metrics,
         "dist_w": dist_w,
         "dist_g": dist_g,
         "lookahead_kappa": lookahead_kappa,

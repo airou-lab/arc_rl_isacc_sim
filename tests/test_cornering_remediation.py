@@ -116,8 +116,8 @@ def test_mdp_braking_advantage():
     r_progress_sprint = math.tanh(sprint_delta_wp) * progress_w * dt
     overspeed = max(0.0, sprint_v - target_v)
     r_speed_sprint = (
-        math.exp(-3.5 * abs(sprint_v - target_v)) - overspeed * 4.0
-    ) * speed_w * dt
+        (math.exp(-3.5 * abs(sprint_v - target_v)) - overspeed * 4.0) * speed_w * dt
+    )
     r_head_sprint = 1.0 * heading_w * dt
     total_sprint = r_progress_sprint + r_speed_sprint + r_head_sprint
 

@@ -11,21 +11,24 @@ from skrl.envs.wrappers.torch import Wrapper
 
 try:
     from mdp.track_topology import (
-        TELEMETRY_DIM,
-        TELEMETRY_MIRROR_SIGNS,
         ACTION_MIRROR_SIGNS,
         ACTOR_MASKED_TELEMETRY_INDICES,
+        DEPTH_BINS_DIM,
+        TELEMETRY_DIM,
+        TELEMETRY_MIRROR_SIGNS,
     )
 except ImportError:
     try:
         from arcproLab.mdp.track_topology import (
-            TELEMETRY_DIM,
-            TELEMETRY_MIRROR_SIGNS,
             ACTION_MIRROR_SIGNS,
             ACTOR_MASKED_TELEMETRY_INDICES,
+            DEPTH_BINS_DIM,
+            TELEMETRY_DIM,
+            TELEMETRY_MIRROR_SIGNS,
         )
     except ImportError:
         TELEMETRY_DIM = 12
+        DEPTH_BINS_DIM = 32
         TELEMETRY_MIRROR_SIGNS = (
             -1.0,
             1.0,
@@ -42,6 +45,11 @@ except ImportError:
         )
         ACTION_MIRROR_SIGNS = (-1.0, 1.0)
         ACTOR_MASKED_TELEMETRY_INDICES = (5, 6, 8, 9, 11)
+
+try:
+    from mdp.depth_corridor import DepthCorridorSlicer
+except ImportError:
+    from arcproLab.mdp.depth_corridor import DepthCorridorSlicer
 
 try:
     from agents.skrl_models import (
@@ -73,13 +81,21 @@ class SKRLFlattenWrapper(Wrapper):
         training: bool = True,
         equivariant: bool = True,
         augment: bool | None = None,
+        enable_depth: bool | None = None,
     ):
         super().__init__(env)
         self._step_counter = 0
         self.vision_mode = vision_mode.lower()
-        self.training = training if augment is None else (bool(training) and bool(augment))
+        self.training = (
+            training if augment is None else (bool(training) and bool(augment))
+        )
         self.augment = self.training
         self.equivariant = equivariant
+        cfg_depth = bool(
+            getattr(getattr(self._env, "cfg", None), "enable_depth", False)
+        )
+        self.enable_depth = cfg_depth if enable_depth is None else bool(enable_depth)
+        self.depth_slicer = None
 
         raw_dev = getattr(
             self._env,
@@ -104,35 +120,34 @@ class SKRLFlattenWrapper(Wrapper):
             self.yuv_conv.weight.requires_grad = False
             self.yuv_conv.eval()
 
-            self.yuv_mean = (
-                torch.tensor(YUV_MEAN, dtype=torch.float32, device=self._device).view(
-                    1, 3, 1, 1
-                )
-            )
-            self.yuv_std = (
-                torch.tensor(YUV_STD, dtype=torch.float32, device=self._device).view(
-                    1, 3, 1, 1
-                )
-            )
-            self.rgb_mean = (
-                torch.tensor(
-                    IMAGENET_MEAN, dtype=torch.float32, device=self._device
-                ).view(1, 3, 1, 1)
-            )
-            self.rgb_std = (
-                torch.tensor(
-                    IMAGENET_STD, dtype=torch.float32, device=self._device
-                ).view(1, 3, 1, 1)
-            )
+            self.yuv_mean = torch.tensor(
+                YUV_MEAN, dtype=torch.float32, device=self._device
+            ).view(1, 3, 1, 1)
+            self.yuv_std = torch.tensor(
+                YUV_STD, dtype=torch.float32, device=self._device
+            ).view(1, 3, 1, 1)
+            self.rgb_mean = torch.tensor(
+                IMAGENET_MEAN, dtype=torch.float32, device=self._device
+            ).view(1, 3, 1, 1)
+            self.rgb_std = torch.tensor(
+                IMAGENET_STD, dtype=torch.float32, device=self._device
+            ).view(1, 3, 1, 1)
 
             self.resnet_conv = load_resnet18_backbone(
                 device=self._device, pretrained=True
             )
+            if self.enable_depth:
+                self.depth_slicer = DepthCorridorSlicer().to(self._device)
 
     @property
     def observation_space(self):
-        # 12 telemetry + 25088 (512x7x7 2D spatial feature map) if camera is enabled
-        shape_dim = 25088 + TELEMETRY_DIM if self._env.cfg.enable_cameras else TELEMETRY_DIM
+        # 12 telemetry + 25088 (512x7x7 2D spatial feature map) [+ 32 M007 depth bins]
+        if self._env.cfg.enable_cameras:
+            shape_dim = (
+                25088 + TELEMETRY_DIM + (DEPTH_BINS_DIM if self.enable_depth else 0)
+            )
+        else:
+            shape_dim = TELEMETRY_DIM
         return gym.spaces.Box(low=-np.inf, high=np.inf, shape=(shape_dim,))
 
     def _apply_visual_domain_randomization(self, img: torch.Tensor) -> torch.Tensor:
@@ -197,8 +212,42 @@ class SKRLFlattenWrapper(Wrapper):
 
         return feat_map.flatten(start_dim=1)
 
+    def _extract_critic_states(self) -> torch.Tensor | None:
+        """Read detached privileged Critic telemetry tensor `(num_envs, C)` without leaking into Actor obs."""
+        try:
+            st = self._env.state()
+            if isinstance(st, dict):
+                if "telemetry" in st and isinstance(st["telemetry"], torch.Tensor):
+                    return st["telemetry"].detach().clone()
+                for v in st.values():
+                    if isinstance(v, torch.Tensor):
+                        return v.detach().clone()
+            elif isinstance(st, torch.Tensor):
+                return st.detach().clone()
+        except Exception:
+            pass
+        try:
+            obs_buf = getattr(self._env.unwrapped, "obs_buf", None)
+            if isinstance(obs_buf, dict) and "critic" in obs_buf:
+                c_val = obs_buf["critic"]
+                if isinstance(c_val, dict):
+                    c_val = c_val.get("telemetry", next(iter(c_val.values()), None))
+                if isinstance(c_val, torch.Tensor):
+                    return c_val.detach().clone()
+        except Exception:
+            pass
+        return None
+
     def step(self, actions):
+        prev_critic = getattr(self, "_last_critic_states", None)
         obs, reward, terminated, truncated, info = self._env.step(actions)
+        next_critic = self._extract_critic_states()
+        if next_critic is not None:
+            self._last_critic_states = next_critic
+            info["next_critic_states"] = next_critic
+            info["critic_states"] = (
+                prev_critic if prev_critic is not None else next_critic
+            )
 
         try:
             base_env = self._env.unwrapped
@@ -240,6 +289,10 @@ class SKRLFlattenWrapper(Wrapper):
         if hasattr(self._env, "_reset_once"):
             self._env._reset_once = True
         obs, info = self._env.reset()
+        init_critic = self._extract_critic_states()
+        self._last_critic_states = init_critic
+        if init_critic is not None:
+            info["critic_states"] = init_critic
         try:
             base_env = self._env.unwrapped
             if "dist_w" in base_env.extras:
@@ -284,7 +337,34 @@ class SKRLFlattenWrapper(Wrapper):
                 visual_flat = self._preprocess_and_encode(cam_tensor)
 
                 num_envs = vec.shape[0]
-                total_dim = 25088 + vec.shape[1]
+                tel_dim = vec.shape[1]
+                depth_vec = None
+                if self.enable_depth:
+                    if self.depth_slicer is None:
+                        self.depth_slicer = DepthCorridorSlicer().to(self._device)
+                    depth_raw = None
+                    if cam_sensor is not None and hasattr(cam_sensor, "data"):
+                        out_map = cam_sensor.data.output
+                        if "distance_to_image_plane" in out_map:
+                            depth_raw = out_map["distance_to_image_plane"]
+                        elif "depth" in out_map:
+                            depth_raw = out_map["depth"]
+                    elif isinstance(obs, dict) and "depth" in obs:
+                        depth_raw = obs.pop("depth")
+                    if depth_raw is not None:
+                        depth_vec = self.depth_slicer(
+                            depth_raw.to(device=self._device), training=self.training
+                        )
+                    else:
+                        depth_vec = torch.zeros(
+                            (num_envs, DEPTH_BINS_DIM),
+                            device=vec.device,
+                            dtype=torch.float32,
+                        )
+
+                total_dim = (
+                    25088 + tel_dim + (DEPTH_BINS_DIM if depth_vec is not None else 0)
+                )
                 if (
                     not hasattr(self, "_flat_obs_buffers")
                     or self._flat_obs_buffers is None
@@ -308,7 +388,10 @@ class SKRLFlattenWrapper(Wrapper):
                 self._buf_idx = (self._buf_idx + 1) % 2
                 buf = self._flat_obs_buffers[self._buf_idx]
                 buf[:, :25088].copy_(visual_flat.to(device=vec.device))
-                buf[:, 25088:].copy_(vec)
+                buf[:, 25088 : 25088 + tel_dim].copy_(vec)
+                if depth_vec is not None:
+                    buf[:, 25088 + tel_dim :].copy_(depth_vec.to(device=vec.device))
+                    del depth_vec
                 self._flat_obs_buffer = buf
                 del visual_flat
                 return buf

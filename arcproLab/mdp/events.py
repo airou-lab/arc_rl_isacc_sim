@@ -21,6 +21,7 @@ except ImportError:
         def __init__(self, name: str = "robot"):
             self.name = name
 
+
 try:
     from mdp.curriculum_config import get_sector_thresholds
     from mdp.track_topology import SECTOR_DEFS, invalidate_step_cache
@@ -62,9 +63,7 @@ def reset_robot_curriculum_spawn(
         except ImportError:
             from arcproLab.mdp.road_manager import get_road_manager
 
-        rm = get_road_manager(
-            num_envs=env.num_envs, num_agents=1, device=env.device
-        )
+        rm = get_road_manager(num_envs=env.num_envs, num_agents=1, device=env.device)
         graph_mode_active = bool(
             hasattr(rm, "is_graph_mode_active") and rm.is_graph_mode_active()
         )
@@ -114,7 +113,13 @@ def reset_robot_curriculum_spawn(
         spawn_edge_ids = chosen[:, 4].long()
     else:
         forced_sector = os.environ.get("ARCPRO_FORCE_SECTOR")
-        if forced_sector is not None and forced_sector.strip() in ("1", "2", "3", "4", "5"):
+        if forced_sector is not None and forced_sector.strip() in (
+            "1",
+            "2",
+            "3",
+            "4",
+            "5",
+        ):
             s_idx = int(forced_sector.strip())
             cx, cy, cyaw = SECTOR_DEFS[s_idx]
             base_x = torch.full((num_resets,), cx, device=env.device)
@@ -195,7 +200,9 @@ def reset_robot_curriculum_spawn(
 
     final_pos[:, 0] = env_origins[:, 0] + spawn_x
     final_pos[:, 1] = env_origins[:, 1] + spawn_y
-    final_pos[:, 2] = env_origins[:, 2] + base_z + 0.12  # Safe drop height above local 3D surface
+    final_pos[:, 2] = (
+        env_origins[:, 2] + base_z + 0.12
+    )  # Safe drop height above local 3D surface
 
     half_yaw = spawn_yaw / 2.0
     quats[:, 0] = torch.cos(half_yaw)
@@ -285,7 +292,11 @@ def reset_robot_curriculum_spawn(
             tm.reset_indices(
                 env_ids=env_ids, new_pos=spawn_xy, branch_ids=reset_branch_ids
             )
-            if tm.last_indices is not None and tm.waypoints is not None and len(tm.waypoints) > 0:
+            if (
+                tm.last_indices is not None
+                and tm.waypoints is not None
+                and len(tm.waypoints) > 0
+            ):
                 new_wp_idx = tm.last_indices[env_ids]
                 if "prev_wp_idx_reward" in env.extras:
                     env.extras["prev_wp_idx_reward"][env_ids] = new_wp_idx
@@ -305,7 +316,9 @@ def reset_robot_curriculum_spawn(
                 else:
                     wp_yaw = tm.waypoints[new_wp_idx, 2]
                 raw_head_err = obs_yaw - wp_yaw
-                raw_head_err = torch.atan2(torch.sin(raw_head_err), torch.cos(raw_head_err))
+                raw_head_err = torch.atan2(
+                    torch.sin(raw_head_err), torch.cos(raw_head_err)
+                )
                 new_track_dir = torch.where(
                     torch.abs(raw_head_err) > 1.5708, -1.0, 1.0
                 ).to(device=env.device, dtype=torch.float32)
@@ -336,6 +349,51 @@ def reset_robot_curriculum_spawn(
     except Exception:
         pass
 
+    # 4. Reset opt-in M007 TrafficManager (no-op when ARCPRO_TRAFFIC_STAGE=0)
+    try:
+        try:
+            from mdp.traffic_manager import get_traffic_manager, get_traffic_stage_env
+        except ImportError:
+            from arcproLab.mdp.traffic_manager import (
+                get_traffic_manager,
+                get_traffic_stage_env,
+            )
+
+        tr_stage = int(
+            getattr(getattr(env, "cfg", None), "traffic_stage", 0)
+            or get_traffic_stage_env()
+        )
+        if tr_stage > 0:
+            tr_mgr = get_traffic_manager(
+                num_envs=env.num_envs, stage=tr_stage, device=env.device
+            )
+            ego_edges = (
+                rm.current_edge_ids
+                if rm is not None and hasattr(rm, "current_edge_ids")
+                else torch.zeros(env.num_envs, dtype=torch.long, device=env.device)
+            )
+            ego_wp = (
+                tm.last_indices
+                if tm is not None and tm.last_indices is not None
+                else torch.zeros(env.num_envs, dtype=torch.long, device=env.device)
+            )
+            ego_s_m = ego_wp.to(dtype=torch.float32) * float(tr_mgr.graph.ds)
+            ego_local = env.scene["robot"].data.root_pos_w - env.scene.env_origins
+            tr_mgr.reset(env_ids, ego_edges, ego_s_m, ego_local, stage=tr_stage)
+            for k in range(tr_mgr.max_opponents):
+                try:
+                    opp_asset = env.scene[f"traffic_{k}"]
+                except Exception:
+                    opp_asset = None
+                if opp_asset is not None and hasattr(
+                    opp_asset, "write_root_pose_to_sim"
+                ):
+                    pos_w = env.scene.env_origins[env_ids] + tr_mgr.pos_local[env_ids, k, :]
+                    pose_7d = torch.cat([pos_w, tr_mgr.quat_wxyz[env_ids, k, :]], dim=-1)
+                    opp_asset.write_root_pose_to_sim(pose_7d, env_ids=env_ids)
+    except Exception:
+        pass
+
     # Invalidate step road state cache atomically so ObservationManager computes fresh post-spawn telemetry
     invalidate_step_cache(env, env_ids=env_ids)
 
@@ -344,4 +402,3 @@ import sys as _sys  # noqa: E402
 
 _sys.modules.setdefault("mdp.events", _sys.modules[__name__])
 _sys.modules.setdefault("arcproLab.mdp.events", _sys.modules[__name__])
-

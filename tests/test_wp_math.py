@@ -99,7 +99,9 @@ def test_wp_math_forward_progress():
         assert rew_delta[0].item() >= 0.0
         prev_cum_wp = wps_cum
 
-    assert prev_cum_wp > 15.0, f"Expected cumulative WP progress > 15, got {prev_cum_wp}"
+    assert prev_cum_wp > 15.0, (
+        f"Expected cumulative WP progress > 15, got {prev_cum_wp}"
+    )
 
 
 if __name__ == "__main__":

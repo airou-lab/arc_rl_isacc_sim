@@ -30,16 +30,30 @@ def test_source_code_inspection():
     with open(obs_file, "r") as f:
         obs_code = f.read()
 
-    assert 'obs[:, 8] = state["lat_err"]' in obs_code or 'obs[:, 8] = env.extras["lat_err"]' in obs_code
-    assert 'obs[:, 9] = state["head_err"]' in obs_code or 'obs[:, 9] = env.extras["head_err"]' in obs_code
-    assert 'obs[:, 10] = state["lookahead_kappa"]' in obs_code or 'obs[:, 10] = env.extras["lookahead_kappa"]' in obs_code
-    assert 'obs[:, 11] = state["distance"]' in obs_code or 'obs[:, 11] = env.extras["distance"]' in obs_code
+    assert (
+        'obs[:, 8] = state["lat_err"]' in obs_code
+        or 'obs[:, 8] = env.extras["lat_err"]' in obs_code
+    )
+    assert (
+        'obs[:, 9] = state["head_err"]' in obs_code
+        or 'obs[:, 9] = env.extras["head_err"]' in obs_code
+    )
+    assert (
+        'obs[:, 10] = state["lookahead_kappa"]' in obs_code
+        or 'obs[:, 10] = env.extras["lookahead_kappa"]' in obs_code
+    )
+    assert (
+        'obs[:, 11] = state["distance"]' in obs_code
+        or 'obs[:, 11] = env.extras["distance"]' in obs_code
+    )
 
     models_file = os.path.join(ARCPRO_LAB_DIR, "agents", "skrl_models.py")
     with open(models_file, "r") as f:
         models_code = f.read()
 
-    assert ".clone()" in models_code, "Missing .clone() call before setting telemetry masks!"
+    assert ".clone()" in models_code, (
+        "Missing .clone() call before setting telemetry masks!"
+    )
     assert "ACTOR_MASKED_TELEMETRY_INDICES" in models_code
     assert tuple(ACTOR_MASKED_TELEMETRY_INDICES) == (5, 6, 8, 9, 11)
 

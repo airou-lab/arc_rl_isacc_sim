@@ -226,7 +226,9 @@ def test_decoupled_telemetry_ppo_zero_critic_starvation_and_gae_invariants():
         deltas = {k: (actor.state_dict()[k] - init_actor[k]) for k in init_actor}
         return agent, deltas, epoch_perms, memory.get_tensor_by_name("returns").clone()
 
-    agent_normal, deltas_normal, perms_normal, _ = _run_ppo_step(spike_critic_returns=0.0)
+    agent_normal, deltas_normal, perms_normal, _ = _run_ppo_step(
+        spike_critic_returns=0.0
+    )
     agent_spike, deltas_spike, _, _ = _run_ppo_step(spike_critic_returns=2000.0)
 
     # 1. Under a >10^6 Critic MSE spike, Actor weight step must be 100% identical (diff < 1e-7)
@@ -337,7 +339,9 @@ def test_critic_running_stats_persistence_and_legacy_load(tmp_path):
     critic_src = ARCProCritic(obs_space, act_space, device="cpu")
     sd_init = critic_src.state_dict()
     for buf_key in ("obs_running_mean", "obs_running_var", "obs_count"):
-        assert buf_key in sd_init, f"Missing persistent buffer '{buf_key}' in state_dict()"
+        assert buf_key in sd_init, (
+            f"Missing persistent buffer '{buf_key}' in state_dict()"
+        )
 
     batch = torch.randn((16, 25100), dtype=torch.float32)
     batch[:, 25088:25100] = torch.linspace(-2.0, 4.0, steps=16 * 12).view(16, 12)
@@ -467,7 +471,9 @@ def test_boundary_penalty_symmetry_and_smooth_zero_steer():
     env_sb = _DummyRewardEnv(num_envs=2)
     env_sb.extras.update(
         {
-            "local_pos": torch.tensor([[-5.5, -7.1], [-5.5, -7.1]], dtype=torch.float32),
+            "local_pos": torch.tensor(
+                [[-5.5, -7.1], [-5.5, -7.1]], dtype=torch.float32
+            ),
             "dist_g": torch.tensor([0.20, 0.20], dtype=torch.float32),
             "dist_y": torch.tensor([0.10, 0.25], dtype=torch.float32),
             "dist_w": torch.tensor([0.10, 0.10], dtype=torch.float32),

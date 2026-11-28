@@ -58,8 +58,29 @@ parser.add_argument(
     default="",
     help="Optional suffix appended to branch log folder (e.g., 'm006_3loop') to isolate multi-branch checkpoints.",
 )
+parser.add_argument(
+    "--enable_depth",
+    "--enable-depth",
+    dest="enable_depth",
+    action="store_true",
+    default=False,
+    help="Enable M007 32-bin forward depth corridor perception (ARCPRO_ENABLE_DEPTH=1).",
+)
+parser.add_argument(
+    "--traffic_stage",
+    "--traffic-stage",
+    dest="traffic_stage",
+    type=int,
+    default=None,
+    choices=[0, 1, 2, 3],
+    help="Enable M007 multi-vehicle kinematic traffic curriculum stage (0=off, 1=static, 2=IDM lead, 3=fleet+cross).",
+)
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
+if args_cli.enable_depth:
+    os.environ["ARCPRO_ENABLE_DEPTH"] = "1"
+if args_cli.traffic_stage is not None:
+    os.environ["ARCPRO_TRAFFIC_STAGE"] = str(int(args_cli.traffic_stage))
 
 app_launcher = AppLauncher(args_cli)
 simulation_app = app_launcher.app
@@ -96,6 +117,7 @@ try:
     from skrl.agents.torch.ppo import PPO_DEFAULT_CONFIG
 except ImportError:
     from dataclasses import asdict
+
     from skrl.agents.torch.ppo import PPO_CFG
 
     PPO_DEFAULT_CONFIG = asdict(PPO_CFG())
@@ -107,6 +129,10 @@ def main():
     env_cfg.scene.num_envs = args_cli.num_envs
     if args_cli.enable_cameras:
         env_cfg.enable_cameras = True
+    if args_cli.enable_depth:
+        env_cfg.enable_depth = True
+    if args_cli.traffic_stage is not None:
+        env_cfg.traffic_stage = int(args_cli.traffic_stage)
     env_cfg.__post_init__()
 
     # 2. Create Environment
@@ -178,8 +204,10 @@ def main():
     log_folder = "ppo_skrl" if branch_slug == "main" else f"ppo_skrl_{branch_slug}"
     suffix = re.sub(r"[^a-zA-Z0-9_\-]", "_", args_cli.log_suffix.strip())
     if not suffix and (
-        os.environ.get("ARCPRO_RANDOMIZE_TURN_TOKENS", "0").strip() in ("1", "true", "True")
-        or os.environ.get("ARCPRO_THREE_LOOP_GRAPH", "0").strip() in ("1", "true", "True")
+        os.environ.get("ARCPRO_RANDOMIZE_TURN_TOKENS", "0").strip()
+        in ("1", "true", "True")
+        or os.environ.get("ARCPRO_THREE_LOOP_GRAPH", "0").strip()
+        in ("1", "true", "True")
     ):
         suffix = "m006_3loop"
     if suffix:
@@ -280,7 +308,9 @@ def main():
             f"[Train] Explicitly updated optimizer learning rate to: {cfg_ppo['learning_rate']}"
         )
     else:
-        print("[Train] Starting fresh training (policy, critic, value_preprocessor, and decoupled optimizers initialized fresh).")
+        print(
+            "[Train] Starting fresh training (policy, critic, value_preprocessor, and decoupled optimizers initialized fresh)."
+        )
 
     # 7. Train
     print(f"Starting SKRL AAC training for {args_cli.total_timesteps} steps...")

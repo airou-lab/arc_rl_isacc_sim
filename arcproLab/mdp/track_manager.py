@@ -19,6 +19,8 @@ import torch
 try:
     from .track_usd_extractor import (
         collect_raw_marker_points_from_stage,
+    )
+    from .track_usd_extractor import (
         sample_waypoints as _sample_waypoints,
     )
     from .track_visualizer import refresh_track_visuals
@@ -26,12 +28,16 @@ except ImportError:
     try:
         from mdp.track_usd_extractor import (
             collect_raw_marker_points_from_stage,
+        )
+        from mdp.track_usd_extractor import (
             sample_waypoints as _sample_waypoints,
         )
         from mdp.track_visualizer import refresh_track_visuals
     except ImportError:
         from arcproLab.mdp.track_usd_extractor import (
             collect_raw_marker_points_from_stage,
+        )
+        from arcproLab.mdp.track_usd_extractor import (
             sample_waypoints as _sample_waypoints,
         )
         from arcproLab.mdp.track_visualizer import refresh_track_visuals
@@ -273,9 +279,7 @@ class TrackManager:
             self.branch_curvatures = (
                 self.curvature_tensor.unsqueeze(0).expand(3, -1).contiguous()
             )
-            b_bounds_t = torch.tensor(
-                b0_bounds, device=self.device, dtype=torch.long
-            )
+            b_bounds_t = torch.tensor(b0_bounds, device=self.device, dtype=torch.long)
             self.branch_seg_bounds = (
                 b_bounds_t.unsqueeze(0).expand(3, -1, -1).contiguous()
             )
@@ -453,9 +457,7 @@ class TrackManager:
                 b = (
                     b[:num_envs]
                     if b.shape[0] > num_envs
-                    else torch.nn.functional.pad(
-                        b, (0, num_envs - b.shape[0]), value=0
-                    )
+                    else torch.nn.functional.pad(b, (0, num_envs - b.shape[0]), value=0)
                 )
             return torch.clamp(b, min=0, max=2)
         if turn_token is None:
@@ -501,7 +503,9 @@ class TrackManager:
         active_xy = graph.route_waypoints_xy[r_clamped]  # (N, MAX_LEN, 2)
         dists = torch.norm(pos_xy[:, None, :] - active_xy, dim=2)
         max_len = active_xy.shape[1]
-        col_idx = torch.arange(max_len, device=self.device, dtype=torch.long).unsqueeze(0)
+        col_idx = torch.arange(max_len, device=self.device, dtype=torch.long).unsqueeze(
+            0
+        )
         valid_lens = graph.route_lengths[r_clamped].unsqueeze(1)
         dists = torch.where(col_idx < valid_lens, dists, torch.full_like(dists, 1e6))
         return torch.argmin(dists, dim=1)
@@ -549,7 +553,11 @@ class TrackManager:
                         self.last_indices, dtype=torch.bool
                     )
                 self.branch_switched_mask[env_ids] = False
-        elif new_pos is not None and self.waypoints is not None and len(self.waypoints) > 0:
+        elif (
+            new_pos is not None
+            and self.waypoints is not None
+            and len(self.waypoints) > 0
+        ):
             pos_xy = new_pos[:, :2].to(device=self.device, dtype=torch.float32)
             n_resets = pos_xy.shape[0]
             b_ids = self.resolve_branch_ids(n_resets, branch_ids=branch_ids)
@@ -640,12 +648,14 @@ class TrackManager:
 
         yellow_xy = (
             self._yellow_xy
-            if self._yellow_xy is not None and self._yellow_xy.shape[0] == self.yellow_tensor.shape[0]
+            if self._yellow_xy is not None
+            and self._yellow_xy.shape[0] == self.yellow_tensor.shape[0]
             else self.yellow_tensor[:, :2]
         )
         white_xy = (
             self._white_xy
-            if self._white_xy is not None and self._white_xy.shape[0] == self.white_tensor.shape[0]
+            if self._white_xy is not None
+            and self._white_xy.shape[0] == self.white_tensor.shape[0]
             else self.white_tensor[:, :2]
         )
 
@@ -657,7 +667,8 @@ class TrackManager:
         if self.gate_tensor is not None:
             gate_xy = (
                 self._gate_xy
-                if self._gate_xy is not None and self._gate_xy.shape[0] == self.gate_tensor.shape[0]
+                if self._gate_xy is not None
+                and self._gate_xy.shape[0] == self.gate_tensor.shape[0]
                 else self.gate_tensor[:, :2]
             )
             dist_g = torch.min(torch.cdist(pos_xy, gate_xy), dim=1)[0]
@@ -741,12 +752,12 @@ class TrackManager:
                         dtype=torch.long,
                     )
                     cand_idx = torch.minimum(
-                        torch.clamp(base_idx.unsqueeze(1) + offsets.unsqueeze(0), min=0),
+                        torch.clamp(
+                            base_idx.unsqueeze(1) + offsets.unsqueeze(0), min=0
+                        ),
                         r_max.unsqueeze(1),
                     )
-                    cand_wps_xy = graph.route_waypoints_xy[
-                        r_ids.unsqueeze(1), cand_idx
-                    ]
+                    cand_wps_xy = graph.route_waypoints_xy[r_ids.unsqueeze(1), cand_idx]
                     dists = torch.norm(pos_xy[:, None, :] - cand_wps_xy, dim=2)
                     best_local = torch.argmin(dists, dim=1)
                     closest_idx = cand_idx[env_idx_range, best_local]
@@ -812,14 +823,10 @@ class TrackManager:
                     device=self.device,
                     dtype=torch.long,
                 )
-                candidate_indices = (
-                    self.last_indices.unsqueeze(1) + offsets
-                ) % num_wps
+                candidate_indices = (self.last_indices.unsqueeze(1) + offsets) % num_wps
 
                 candidate_wps = self.waypoints[candidate_indices]
-                dists = torch.norm(
-                    pos_xy[:, None, :] - candidate_wps[:, :, :2], dim=2
-                )
+                dists = torch.norm(pos_xy[:, None, :] - candidate_wps[:, :, :2], dim=2)
                 best_local_idx = torch.argmin(dists, dim=1)
 
                 env_idx_range = torch.arange(num_envs, device=self.device)
@@ -866,18 +873,14 @@ class TrackManager:
                 candidate_wps = active_wps[
                     env_idx_range.unsqueeze(1), candidate_indices
                 ]
-                dists = torch.norm(
-                    pos_xy[:, None, :] - candidate_wps[:, :, :2], dim=2
-                )
+                dists = torch.norm(pos_xy[:, None, :] - candidate_wps[:, :, :2], dim=2)
                 best_local_idx = torch.argmin(dists, dim=1)
                 closest_idx = candidate_indices[env_idx_range, best_local_idx]
 
                 min_local_dist = dists[env_idx_range, best_local_idx]
                 need_global = (min_local_dist > 1.0) | switched
                 if need_global.any():
-                    global_dists = torch.norm(
-                        pos_xy[:, None, :] - active_wps_xy, dim=2
-                    )
+                    global_dists = torch.norm(pos_xy[:, None, :] - active_wps_xy, dim=2)
                     global_idx = torch.argmin(global_dists, dim=1)
                     closest_idx = torch.where(need_global, global_idx, closest_idx)
 
@@ -954,14 +957,19 @@ class TrackManager:
             r_max = (graph.route_lengths[r_ids] - 1).unsqueeze(1)
             raw_targets = self.last_indices.view(-1, 1) + offsets_t.unsqueeze(0)
             target_indices = torch.minimum(torch.clamp(raw_targets, min=0), r_max)
-            target_wps = graph.route_waypoints[r_ids.unsqueeze(1), target_indices][:, :, :2]
-        elif turn_token is None and branch_ids is None and (
-            self.last_branch_ids is None or bool((self.last_branch_ids == 0).all().item())
+            target_wps = graph.route_waypoints[r_ids.unsqueeze(1), target_indices][
+                :, :, :2
+            ]
+        elif (
+            turn_token is None
+            and branch_ids is None
+            and (
+                self.last_branch_ids is None
+                or bool((self.last_branch_ids == 0).all().item())
+            )
         ):
             num_wps = self.waypoints.shape[0]
-            target_indices = (
-                self.last_indices.view(-1, 1) + offsets_t
-            ) % num_wps
+            target_indices = (self.last_indices.view(-1, 1) + offsets_t) % num_wps
             target_wps = self.waypoints[target_indices][:, :, :2]
         else:
             if self.branch_waypoints is None:
@@ -972,9 +980,7 @@ class TrackManager:
                     num_envs, turn_token=turn_token, branch_ids=branch_ids
                 )
                 if (turn_token is not None or branch_ids is not None)
-                else self.resolve_branch_ids(
-                    num_envs, branch_ids=self.last_branch_ids
-                )
+                else self.resolve_branch_ids(num_envs, branch_ids=self.last_branch_ids)
             )
             raw_targets = self.last_indices.view(-1, 1) + offsets_t.unsqueeze(0)
             seg_bounds = self.branch_seg_bounds[b_ids, self.last_indices]
@@ -986,9 +992,9 @@ class TrackManager:
                 (raw_targets + num_wps) % num_wps,
                 torch.clamp(raw_targets, min=seg_min, max=seg_max),
             )
-            target_wps = self.branch_waypoints[
-                b_ids.unsqueeze(1), target_indices
-            ][:, :, :2]
+            target_wps = self.branch_waypoints[b_ids.unsqueeze(1), target_indices][
+                :, :, :2
+            ]
 
         rel_pos = target_wps - pos_xy[:, None, :]
 
@@ -1062,7 +1068,9 @@ class TrackManager:
                 r_ids.unsqueeze(1), window_indices
             ].to(device=self.device, dtype=torch.float32)
             max_idx = torch.argmax(torch.abs(kappa_window), dim=1, keepdim=True)
-            signed_curvature = torch.gather(kappa_window, dim=1, index=max_idx).squeeze(1)
+            signed_curvature = torch.gather(kappa_window, dim=1, index=max_idx).squeeze(
+                1
+            )
             signed_curvature = torch.nan_to_num(
                 signed_curvature, nan=0.0, posinf=3.0, neginf=-3.0
             )
@@ -1112,8 +1120,13 @@ class TrackManager:
             device=self.device, dtype=torch.long
         ).unsqueeze(1)
 
-        if turn_token is None and branch_ids is None and (
-            self.last_branch_ids is None or bool((self.last_branch_ids == 0).all().item())
+        if (
+            turn_token is None
+            and branch_ids is None
+            and (
+                self.last_branch_ids is None
+                or bool((self.last_branch_ids == 0).all().item())
+            )
         ):
             window_indices = (
                 base_indices + dir_sign.unsqueeze(1) * step_offsets.unsqueeze(0)
@@ -1128,12 +1141,10 @@ class TrackManager:
                     num_envs, turn_token=turn_token, branch_ids=branch_ids
                 )
                 if (turn_token is not None or branch_ids is not None)
-                else self.resolve_branch_ids(
-                    num_envs, branch_ids=self.last_branch_ids
-                )
+                else self.resolve_branch_ids(num_envs, branch_ids=self.last_branch_ids)
             )
-            raw_window = (
-                base_indices + dir_sign.unsqueeze(1) * step_offsets.unsqueeze(0)
+            raw_window = base_indices + dir_sign.unsqueeze(1) * step_offsets.unsqueeze(
+                0
             )
             seg_bounds = self.branch_seg_bounds[b_ids, self.last_indices]
             seg_min = seg_bounds[:, 0:1]
@@ -1172,4 +1183,3 @@ def get_track_manager(device: str | torch.device = "cuda:0"):
 
 sys.modules.setdefault("mdp.track_manager", sys.modules[__name__])
 sys.modules.setdefault("arcproLab.mdp.track_manager", sys.modules[__name__])
-

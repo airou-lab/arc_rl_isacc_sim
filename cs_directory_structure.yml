@@ -1,6 +1,6 @@
 # ClearSet Codebase Directory Structure & Architectural Layout
 clearset_version: '1.0'
-last_updated: '2026-11-23T17:59:18.661453+00:00Z'
+last_updated: '2026-11-28T00:31:39.990161+00:00Z'
 root: '.'
 
 directories:
@@ -11,11 +11,11 @@ directories:
   arcproLab/agents:
     layer: 'database'
     tags: ["database"]
-    primary_files: ["arcproLab/agents/telemetry_ppo.py", "arcproLab/agents/README.md", "arcproLab/agents/skrl_wrappers.py", "arcproLab/agents/skrl_models.py"]
+    primary_files: ["arcproLab/agents/skrl_models.py", "arcproLab/agents/telemetry_ppo.py", "arcproLab/agents/README.md", "arcproLab/agents/skrl_wrappers.py"]
   arcproLab/mdp:
     layer: 'config'
     tags: ["config"]
-    primary_files: ["arcproLab/mdp/spawner.py", "arcproLab/mdp/curriculum_config.py", "arcproLab/mdp/track_usd_extractor.py", "arcproLab/mdp/events.py", "arcproLab/mdp/track_graph.py"]
+    primary_files: ["arcproLab/mdp/spawner.py", "arcproLab/mdp/traffic_manager.py", "arcproLab/mdp/actions.py", "arcproLab/mdp/curriculum_config.py", "arcproLab/mdp/intersection_adapter.py"]
   arcproLab/policy_stack:
     layer: 'testing'
     tags: ["testing"]
@@ -56,6 +56,14 @@ directories:
     layer: 'testing'
     tags: ["testing", "robotics", "config", "database"]
     primary_files: ["arcproLab/scripts/verify_markers.py", "arcproLab/scripts/deep_verify.py", "arcproLab/scripts/debug_kinematics.py", "arcproLab/scripts/test_terminations.py", "arcproLab/scripts/audit_assets.py"]
+  arcpro_perception_bridge:
+    layer: 'robotics'
+    tags: ["robotics"]
+    primary_files: ["arcpro_perception_bridge/ros2_node.py", "arcpro_perception_bridge/package.xml", "arcpro_perception_bridge/csi_stereo_adapter.py", "arcpro_perception_bridge/mmwave_radar_adapter.py", "arcpro_perception_bridge/realsense_adapter.py"]
+  arcpro_perception_bridge/msg:
+    layer: 'general'
+    tags: []
+    primary_files: ["arcpro_perception_bridge/msg/RangeScan32.msg"]
   tensorboard_view_docker:
     layer: 'general'
     tags: []

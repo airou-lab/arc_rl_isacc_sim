@@ -333,7 +333,9 @@ def log_sentinel_event(
         print(f"[Sentinel] Failed to log sentinel event: {e}", file=sys.stderr)
 
 
-log_to_cta_db = log_sentinel_event  # Backwards-compatible alias for sentinel/auditor callers
+log_to_cta_db = (
+    log_sentinel_event  # Backwards-compatible alias for sentinel/auditor callers
+)
 
 
 def write_diagnosis_file(
@@ -410,9 +412,7 @@ def probe_checkpoint_bias(ckpt_path: str) -> Optional[Dict[str, Any]]:
     return None
 
 
-def debias_checkpoint_file(
-    ckpt_path: str, out_path: Optional[str] = None
-) -> str:
+def debias_checkpoint_file(ckpt_path: str, out_path: Optional[str] = None) -> str:
     """Run debias_checkpoint on ckpt_path and return the debiased checkpoint path."""
     if not os.path.isfile(ckpt_path):
         return ckpt_path

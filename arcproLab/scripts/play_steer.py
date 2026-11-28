@@ -94,9 +94,11 @@ try:
         obs, reward, terminated, truncated, info = env.step(action)
         step_count += 1
 
-        # Read speed from info["speed_mps"] or slot 3 of the 12-D telemetry tail (obs[:, -9])
+        # Read speed from info["speed_mps"] or slot 3 of the 12-D telemetry block
         if isinstance(info, dict) and "speed_mps" in info:
             speed = float(info["speed_mps"].float().mean().item())
+        elif obs.shape[-1] >= 25088 + TELEMETRY_DIM:
+            speed = float(obs[0, 25088 + 3].item())
         elif obs.shape[-1] >= TELEMETRY_DIM:
             speed = float(obs[0, -TELEMETRY_DIM + 3].item())
         else:

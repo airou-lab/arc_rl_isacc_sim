@@ -11,6 +11,7 @@ try:
     from isaaclab.assets import Articulation
     from isaaclab.envs import ManagerBasedEnv
     from isaaclab.managers.action_manager import ActionTerm, ActionTermCfg
+
     _JOINT_ACTION_CFG_BASE = actions_cfg.JointActionCfg
 except ImportError:
     Articulation = object  # type: ignore[misc,assignment]
@@ -491,11 +492,37 @@ class AckermannDifferentialVelocityAction(GroupedJointAction):
                 self._processed_actions[:, self._right_joint_indices] *= right_mult
 
         self._apply_go_signal_gate()
+        try:
+            cfg_env = getattr(self._env, "cfg", None)
+            tr_stage = int(getattr(cfg_env, "traffic_stage", 0) or 0)
+            if tr_stage > 0:
+                try:
+                    from mdp.traffic_manager import advance_traffic_for_step
+                except ImportError:
+                    from arcproLab.mdp.traffic_manager import advance_traffic_for_step
+
+                advance_traffic_for_step(self._env)
+        except Exception:
+            pass
 
     def apply_actions(self):
         self._asset.set_joint_velocity_target(
             self._processed_actions, joint_ids=self._joint_ids
         )
+        try:
+            cfg_env = getattr(self._env, "cfg", None)
+            tr_stage = int(getattr(cfg_env, "traffic_stage", 0) or 0)
+            if tr_stage > 0:
+                try:
+                    from mdp.traffic_manager import apply_traffic_substep_poses
+                except ImportError:
+                    from arcproLab.mdp.traffic_manager import (
+                        apply_traffic_substep_poses,
+                    )
+
+                apply_traffic_substep_poses(self._env)
+        except Exception:
+            pass
 
 
 @dataclass
@@ -545,4 +572,3 @@ import sys as _sys  # noqa: E402
 
 _sys.modules.setdefault("mdp.actions", _sys.modules[__name__])
 _sys.modules.setdefault("arcproLab.mdp.actions", _sys.modules[__name__])
-

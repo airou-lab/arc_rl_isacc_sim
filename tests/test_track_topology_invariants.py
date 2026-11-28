@@ -22,8 +22,6 @@ for _p in (ROOT_DIR, ARCPRO_LAB_DIR):
 import mdp.observations as mdp_obs  # noqa: E402
 import mdp.rewards as mdp_rew  # noqa: E402
 import mdp.terminations as mdp_term  # noqa: E402
-import mdp.track_topology as topo  # noqa: E402
-from mdp.road_manager import get_road_manager  # noqa: E402
 from mdp.track_manager import get_track_manager  # noqa: E402
 from mdp.track_topology import (  # noqa: E402
     BOUNDARY_WARN_MARGIN,
@@ -131,6 +129,7 @@ def test_zero_duplicated_corner_literals_outside_track_topology():
         os.path.join(ARCPRO_LAB_DIR, "mdp", "terminations.py"),
         os.path.join(ARCPRO_LAB_DIR, "mdp", "rewards.py"),
         os.path.join(ARCPRO_LAB_DIR, "mdp", "events.py"),
+        os.path.join(ARCPRO_LAB_DIR, "mdp", "intersection_adapter.py"),
         os.path.join(ARCPRO_LAB_DIR, "scripts", "checkpoint_auditor.py"),
     ]
     banned_literals = ("-14.72", "-15.15", "-15.200", "-15.50", "-5.65")
@@ -184,7 +183,9 @@ class _DummyScene(dict):
             robot=_DummyRobot(num_envs, device),
             sensors={},
         )
-        self.env_origins = torch.zeros((num_envs, 3), dtype=torch.float32, device=device)
+        self.env_origins = torch.zeros(
+            (num_envs, 3), dtype=torch.float32, device=device
+        )
 
 
 class _DummyEnv:
@@ -198,7 +199,9 @@ class _DummyEnv:
         self.action_manager = _DummyActionManager(num_envs, device)
         self.termination_manager = _DummyTerminationManager(num_envs, device)
         self.reset_terminated = torch.zeros(num_envs, dtype=torch.bool, device=device)
-        self.episode_length_buf = torch.full((num_envs,), 50, dtype=torch.long, device=device)
+        self.episode_length_buf = torch.full(
+            (num_envs,), 50, dtype=torch.long, device=device
+        )
 
 
 def test_single_cdist_per_step_and_cache_invalidation(monkeypatch):

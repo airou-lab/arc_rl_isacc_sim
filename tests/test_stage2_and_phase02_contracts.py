@@ -25,13 +25,12 @@ for _p in (ROOT_DIR, ARCPRO_LAB_DIR, SCRIPTS_DIR):
     if _p not in sys.path:
         sys.path.insert(0, _p)
 
-import mdp.actions as mdp_act  # noqa: E402
 import mdp.go_signal_manager as gsm_mod  # noqa: E402
 import mdp.rewards as mdp_rew  # noqa: E402
 import mdp.road_manager as rm_mod  # noqa: E402
 import mdp.terminations as mdp_term  # noqa: E402
 import mdp.track_manager as tm_mod  # noqa: E402
-from agents.skrl_models import ARCProCritic, VISUAL_FEATURE_DIM  # noqa: E402
+from agents.skrl_models import VISUAL_FEATURE_DIM, ARCProCritic  # noqa: E402
 from arcpro_env_cfg import ARCProSceneCfg  # noqa: E402
 from mdp.actions import (  # noqa: E402
     AckermannDifferentialVelocityAction,
@@ -57,7 +56,6 @@ from mdp.road_manager import get_road_manager  # noqa: E402
 from mdp.track_graph import NUM_ROUTES, load_three_loop_graph  # noqa: E402
 from mdp.track_manager import get_track_manager  # noqa: E402
 from mdp.track_topology import (  # noqa: E402
-    BOUNDARY_CONTACT_WHITE_CORNER,
     BOUNDARY_WARN_MARGIN,
     TELEMETRY_DIM,
     TELEMETRY_MIRROR_SIGNS,
@@ -143,13 +141,13 @@ class _DummyScene(dict):
     def __init__(self, num_envs: int, device: str = "cpu"):
         super().__init__(robot=_DummyRobot(num_envs, device), sensors={})
         self.num_envs = num_envs
-        self.env_origins = torch.zeros((num_envs, 3), dtype=torch.float32, device=device)
+        self.env_origins = torch.zeros(
+            (num_envs, 3), dtype=torch.float32, device=device
+        )
 
 
 class _DummyEnv:
-    def __init__(
-        self, num_envs: int = 1, device: str = "cpu", with_scene: bool = True
-    ):
+    def __init__(self, num_envs: int = 1, device: str = "cpu", with_scene: bool = True):
         self.num_envs = num_envs
         self.device = device
         self.step_dt = 0.02
@@ -193,7 +191,9 @@ def test_camera_intrinsics_and_pinhole_stop_bar_projection():
 
     assert cfg.img_width == cam_cfg.width == 224
     assert cfg.img_height == cam_cfg.height == 224
-    assert math.isclose(cfg.horizontal_aperture, cam_cfg.spawn.horizontal_aperture, rel_tol=1e-6)
+    assert math.isclose(
+        cfg.horizontal_aperture, cam_cfg.spawn.horizontal_aperture, rel_tol=1e-6
+    )
     assert math.isclose(cfg.horizontal_aperture, 6.06, rel_tol=1e-6)
     assert math.isclose(cfg.focal_length, cam_cfg.spawn.focal_length, rel_tol=1e-6)
     assert math.isclose(cfg.focal_length, 1.93, rel_tol=1e-6)
@@ -349,7 +349,9 @@ def test_action_terms_go_signal_throttle_gate_preserves_raw_actions():
         # Env 0 (go_signal=1.0): positive wheel velocity, normalized_actions == 0.5
         assert bool((term.processed_actions[0] > 0.0).all().item()) is True
         assert math.isclose(float(term.raw_actions[0, 0].item()), 0.5, rel_tol=1e-6)
-        assert math.isclose(float(term.normalized_actions[0, 0].item()), 0.5, rel_tol=1e-6)
+        assert math.isclose(
+            float(term.normalized_actions[0, 0].item()), 0.5, rel_tol=1e-6
+        )
 
         # Env 1 (go_signal=0.0): 0.0 rad/s wheel velocity, raw_actions un-mutated (0.8), normalized_actions == -1.0
         assert torch.allclose(
@@ -401,7 +403,9 @@ def test_stage2_right_turn_white_curb_protection_and_24_route_clearance():
             "kappa": torch.tensor([-1.5], dtype=torch.float32),
             "lookahead_kappa": torch.tensor([-1.5], dtype=torch.float32),
             "dist_y": torch.tensor([0.25], dtype=torch.float32),
-            "dist_w": torch.tensor([0.005], dtype=torch.float32),  # < BOUNDARY_CONTACT_WHITE_CORNER (0.012)
+            "dist_w": torch.tensor(
+                [0.005], dtype=torch.float32
+            ),  # < BOUNDARY_CONTACT_WHITE_CORNER (0.012)
             "dist_g": torch.tensor([0.20], dtype=torch.float32),
             "turn_token": torch.tensor([1.0], dtype=torch.float32),
             "branch_token": torch.tensor([1.0], dtype=torch.float32),
@@ -416,7 +420,9 @@ def test_stage2_right_turn_white_curb_protection_and_24_route_clearance():
         "Right-turn inner-apex white curb contact inside J55 must terminate in graph_mode_active=True!"
     )
 
-    env.extras["dist_w"] = torch.tensor([0.10], dtype=torch.float32)  # < BOUNDARY_WARN_MARGIN (0.170)
+    env.extras["dist_w"] = torch.tensor(
+        [0.10], dtype=torch.float32
+    )  # < BOUNDARY_WARN_MARGIN (0.170)
     b_pen = mdp_rew.boundary_penalty(env)
     expected_pen = -(BOUNDARY_WARN_MARGIN - 0.10) * 160.0
     assert math.isclose(float(b_pen[0].item()), expected_pen, rel_tol=1e-5)
@@ -508,7 +514,12 @@ def test_universal_rhd_oncoming_lane_guard_and_pre_turn_lead_window():
 
     # Offset by +0.32m into oncoming lane -> handoff rejected
     bad_pos = torch.tensor(
-        [[float(wp[0].item()) + 0.32 * normal_x, float(wp[1].item()) + 0.32 * normal_y]],
+        [
+            [
+                float(wp[0].item()) + 0.32 * normal_x,
+                float(wp[1].item()) + 0.32 * normal_y,
+            ]
+        ],
         dtype=torch.float32,
     )
     rm._update_graph_mode(bad_pos)
@@ -525,7 +536,9 @@ def test_universal_rhd_oncoming_lane_guard_and_pre_turn_lead_window():
     rm.set_route_state(edge_ids=0, mission_tokens=-1.0)
     route_left = int(rm.get_active_route_ids()[0].item())
     edge_end_left = int(graph.route_edge_end_idx[route_left].item())
-    probe_idx_left = edge_end_left - 50  # strictly between edge_end - 65 and edge_end - 45
+    probe_idx_left = (
+        edge_end_left - 50
+    )  # strictly between edge_end - 65 and edge_end - 45
     pos_probe_left = graph.route_waypoints[route_left, probe_idx_left, :2].unsqueeze(0)
     tm.last_indices = torch.tensor([probe_idx_left], dtype=torch.long)
     tm.last_route_ids = torch.tensor([route_left], dtype=torch.long)
@@ -543,7 +556,9 @@ def test_universal_rhd_oncoming_lane_guard_and_pre_turn_lead_window():
     route_right = int(rm.get_active_route_ids()[0].item())
     edge_end_right = int(graph.route_edge_end_idx[route_right].item())
     probe_idx_right = edge_end_right - 50
-    pos_probe_right = graph.route_waypoints[route_right, probe_idx_right, :2].unsqueeze(0)
+    pos_probe_right = graph.route_waypoints[route_right, probe_idx_right, :2].unsqueeze(
+        0
+    )
     tm.last_indices = torch.tensor([probe_idx_right], dtype=torch.long)
     tm.last_route_ids = torch.tensor([route_right], dtype=torch.long)
     rm._update_graph_mode(pos_probe_right, go_signal=torch.tensor([1.0]))
@@ -636,7 +651,7 @@ def test_red_light_reward_budget_and_post_dwell_stationary_timer():
         env_stat.episode_length_buf[:] = 20 + s
         pen = mdp_rew.stationary_penalty(env_stat)
         assert float(pen[0].item()) == 0.0, (
-            f"False stationary_penalty fired at step {s} (episode_length_buf={20+s}) immediately after red-light dwell!"
+            f"False stationary_penalty fired at step {s} (episode_length_buf={20 + s}) immediately after red-light dwell!"
         )
 
     # On step 49 (10th green step without progress, timer == 10), stationary_penalty fires -5.0
@@ -670,7 +685,7 @@ def test_critic_right_turn_mirror_canonicalization_and_collapsed_variance_healin
     )
     tel_left = torch.randn((batch_size, TELEMETRY_DIM), dtype=torch.float32)
     tel_left[:, 0] = -1.0  # Left turn_token
-    tel_left[:, 1] = 1.0   # go_signal
+    tel_left[:, 1] = 1.0  # go_signal
     tel_left[:, 11] = torch.linspace(5.0, 120.0, batch_size)
     state_left[:, VISUAL_FEATURE_DIM:] = tel_left
 
@@ -689,14 +704,18 @@ def test_critic_right_turn_mirror_canonicalization_and_collapsed_variance_healin
     # 2. Collapsed obs_running_var[1] = 1e-4 sanitization on load_state_dict
     sd = {k: v.clone() for k, v in critic.state_dict().items()}
     sd["obs_running_mean"][1] = 1.0
-    sd["obs_running_var"][1] = 1e-4  # Collapsed variance from constant go_signal=1.0 training
+    sd["obs_running_var"][1] = (
+        1e-4  # Collapsed variance from constant go_signal=1.0 training
+    )
     sd["critic_head.0.weight"][:, 1] = torch.randn(256, dtype=torch.float32) * 3.0
 
     critic_loaded = ARCProCritic(obs_space, act_space, device="cpu")
     critic_loaded.load_state_dict(sd)
     critic_loaded.eval()
 
-    assert math.isclose(float(critic_loaded.obs_running_var[1].item()), 1.0, rel_tol=1e-6)
+    assert math.isclose(
+        float(critic_loaded.obs_running_var[1].item()), 1.0, rel_tol=1e-6
+    )
     assert torch.allclose(
         critic_loaded.critic_head[0].weight[:, 1],
         torch.zeros_like(critic_loaded.critic_head[0].weight[:, 1]),
@@ -777,3 +796,25 @@ def test_stochastic_stop_schedule_and_direct_red_light_brake_shaping():
         f"Expected negative curvature_speed_reward when commanding raw_drive=+0.5 at red light, got {r_spd[1].item()}"
     )
 
+
+def test_episode_timeout_wired_as_time_out_termination_without_crash_penalty():
+    """Verify TerminationCfg wires episode_timeout with time_out=True and zero termination_penalty."""
+    from arcpro_env_cfg import TerminationCfg
+
+    assert hasattr(TerminationCfg, "time_out"), (
+        "TerminationCfg must define a time_out=True DoneTerm so ARCPRO_EPISODE_LENGTH_S truncates episodes!"
+    )
+    assert TerminationCfg.time_out.func is mdp_term.episode_timeout
+    assert TerminationCfg.time_out.time_out is True
+
+    env = _DummyEnv(num_envs=3, device="cpu")
+    env.max_episode_length = 9000
+    env.episode_length_buf = torch.tensor([8999, 9000, 9500], dtype=torch.long)
+    env.reset_terminated = torch.tensor([False, False, False], dtype=torch.bool)
+    env.reset_time_outs = mdp_term.episode_timeout(env)
+
+    assert env.reset_time_outs.tolist() == [False, True, True]
+    pen = mdp_rew.termination_penalty(env)
+    assert torch.all(pen == 0.0), (
+        f"time_out truncation must NOT incur termination_penalty, got {pen.tolist()}"
+    )

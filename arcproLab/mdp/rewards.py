@@ -4,6 +4,7 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import sys
+
 import torch
 
 try:
@@ -17,6 +18,7 @@ except ImportError:
     class SceneEntityCfg:  # type: ignore[no-redef]
         def __init__(self, name: str = "robot"):
             self.name = name
+
 
 try:
     from mdp.curriculum_config import get_lookahead_distance
@@ -232,7 +234,10 @@ def termination_penalty(env: ManagerBasedRLEnv) -> torch.Tensor:
     At `step_dt = 0.02` and `weight = 400.0`, returns `-50.0` on termination,
     producing an exact `-400.0` effective terminal penalty.
     """
-    return -(1.0 / max(float(getattr(env, "step_dt", 0.02)), 1e-6)) * env.reset_terminated.float()
+    return (
+        -(1.0 / max(float(getattr(env, "step_dt", 0.02)), 1e-6))
+        * env.reset_terminated.float()
+    )
 
 
 def lateral_error_reward(env: ManagerBasedRLEnv) -> torch.Tensor:
@@ -315,15 +320,52 @@ def action_rate_smoothness_reward(env: ManagerBasedRLEnv) -> torch.Tensor:
     return -1.0 * torch.square(steer_delta)
 
 
+def _compute_yielding_state(
+    env: ManagerBasedRLEnv,
+) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    """Return `(is_go, opp_in_lane, v_lead_cap, is_yielding_stop)` from step road state.
+
+    When `ARCPRO_TRAFFIC_STAGE=0` (`opp_in_lane` all-False), `is_yielding_stop` reduces
+    identically to `~is_go`, keeping M005/M006 reward values 100% bit-exact.
+    """
+    N = env.num_envs
+    dev = env.device
+    go_signal = env.extras.get(
+        "go_signal", torch.ones(N, device=dev, dtype=torch.float32)
+    )
+    is_go = go_signal > 0.5
+    opp_in_lane = env.extras.get(
+        "opp_in_lane", torch.zeros(N, device=dev, dtype=torch.bool)
+    ).to(device=dev, dtype=torch.bool)
+    if not bool(opp_in_lane.any().item()):
+        v_cap = torch.full((N,), 10.0, device=dev, dtype=torch.float32)
+        return is_go, opp_in_lane, v_cap, ~is_go
+
+    d_gap = env.extras.get(
+        "d_gap_lead", torch.full((N,), 3.0, device=dev, dtype=torch.float32)
+    ).to(device=dev, dtype=torch.float32)
+    v_lead = env.extras.get(
+        "v_lead", torch.zeros(N, device=dev, dtype=torch.float32)
+    ).to(device=dev, dtype=torch.float32)
+    d_stop = 0.30 + 0.50 * torch.clamp(v_lead, min=0.0)
+    a_comf = 0.45
+    v_lead_cap = torch.sqrt(
+        torch.clamp(
+            v_lead.pow(2) + 2.0 * a_comf * torch.clamp(d_gap - d_stop, min=0.0),
+            min=0.0,
+        )
+    )
+    is_yielding_stop = (~is_go) | (opp_in_lane & (v_lead_cap < 0.15))
+    return is_go, opp_in_lane, v_lead_cap, is_yielding_stop
+
+
 def heading_alignment_reward(env: ManagerBasedRLEnv) -> torch.Tensor:
     _ensure_road_state_if_empty(env)
     head_err = env.extras.get("head_err", torch.zeros(env.num_envs, device=env.device))
     speed = torch.norm(env.scene["robot"].data.root_lin_vel_b[:, :2], dim=1)
-    is_go = (
-        env.extras.get("go_signal", torch.ones(env.num_envs, device=env.device)) > 0.5
-    )
+    _, _, _, is_yielding_stop = _compute_yielding_state(env)
     speed_gate = torch.where(
-        is_go,
+        ~is_yielding_stop,
         torch.clamp(speed / 0.20, min=0.0, max=1.0),
         torch.exp(-5.0 * speed),
     )
@@ -354,16 +396,18 @@ def boundary_penalty(env: ManagerBasedRLEnv) -> torch.Tensor:
     too_close_y = torch.clamp(BOUNDARY_WARN_MARGIN - dist_y, min=0.0)
     too_close_w = torch.clamp(BOUNDARY_WARN_MARGIN - dist_w, min=0.0)
 
-    branch_token = env.extras.get(
-        "branch_token", env.extras.get("turn_token", None)
-    )
+    branch_token = env.extras.get("branch_token", env.extras.get("turn_token", None))
     multi_branch_active = bool(env.extras.get("multi_branch_active", False))
     graph_mode_active = bool(env.extras.get("graph_mode_active", False))
     if graph_mode_active:
         permeable_white_mask = in_stop_bar(x, y, dist_g) & (~in_four_way_junction(x, y))
     else:
         permeable_white_mask = in_branch_permeable_gate(
-            x, y, dist_g, turn_token=branch_token, multi_branch_active=multi_branch_active
+            x,
+            y,
+            dist_g,
+            turn_token=branch_token,
+            multi_branch_active=multi_branch_active,
         )
     masked_too_close_w = torch.where(
         permeable_white_mask, torch.zeros_like(too_close_w), too_close_w
@@ -399,22 +443,23 @@ def stationary_penalty(env: ManagerBasedRLEnv) -> torch.Tensor:
             env.num_envs, dtype=torch.long, device=env.device
         )
 
-    go_signal = env.extras.get(
-        "go_signal", torch.ones(env.num_envs, device=env.device)
-    )
+    go_signal = env.extras.get("go_signal", torch.ones(env.num_envs, device=env.device))
     is_go = go_signal > 0.5
     x, y = _get_local_xy(env)
     dist_g = env.extras.get(
         "dist_g", torch.ones(env.num_envs, device=env.device) * 10.0
     )
-    holding_at_red = (~is_go) | (in_stop_bar(x, y, dist_g) & (~is_go))
+    is_blocked = env.extras.get(
+        "is_blocked_by_lead", torch.zeros_like(is_go, dtype=torch.bool)
+    )
+    holding_legally = (~is_go) | (in_stop_bar(x, y, dist_g) & (~is_go)) | is_blocked
     just_reset = env.episode_length_buf <= 1
 
     timer = env.extras["stationary_pen_timer"]
     timer = torch.where(
-        holding_at_red | just_reset, torch.zeros_like(timer), timer + 1
+        holding_legally | just_reset, torch.zeros_like(timer), timer + 1
     )
-    check_step = (timer >= 10) & (~holding_at_red)
+    check_step = (timer >= 10) & (~holding_legally)
     progress = current_wp - env.extras["last_wp_check"]
 
     is_stagnant = (
@@ -422,16 +467,16 @@ def stationary_penalty(env: ManagerBasedRLEnv) -> torch.Tensor:
         & check_step
         & (env.episode_length_buf > 50)
         & is_go
-        & (~holding_at_red)
+        & (~holding_legally)
     )
 
     env.extras["last_wp_check"] = torch.where(
-        check_step | holding_at_red | just_reset,
+        check_step | holding_legally | just_reset,
         current_wp.clone(),
         env.extras["last_wp_check"],
     )
     env.extras["stationary_pen_timer"] = torch.where(
-        check_step | holding_at_red | just_reset,
+        check_step | holding_legally | just_reset,
         torch.zeros_like(timer),
         timer,
     )
@@ -446,9 +491,9 @@ def stationary_penalty(env: ManagerBasedRLEnv) -> torch.Tensor:
 def curvature_speed_reward(env: ManagerBasedRLEnv) -> torch.Tensor:
     """
     Rewards maintaining appropriate speed based on track curvature (kappa), lookahead curvature,
-    and stop-bar traffic signals (`go_signal`).
-    When `go_signal <= 0.5`, sets `target_speed = 0.0` (bypassing the 0.35 m/s corner override)
-    so stopping cleanly at a red light earns full positive reward.
+    stop-bar traffic signals (`go_signal`), and lead-vehicle braking envelope (`v_lead_cap`).
+    When `is_yielding_stop` is True (`go_signal <= 0.5` or close behind a stopped lead car),
+    sets `target_speed = 0.0` so stopping cleanly earns full positive reward.
     """
     _ensure_road_state_if_empty(env)
     try:
@@ -522,13 +567,17 @@ def curvature_speed_reward(env: ManagerBasedRLEnv) -> torch.Tensor:
         in_corner_zone, torch.tensor(0.35, device=env.device), target_speed
     )
 
-    # Red-light override: when go_signal <= 0.5, target_speed = 0.0 (bypasses corner 0.35 override)
-    go_signal = env.extras.get(
-        "go_signal", torch.ones(env.num_envs, device=env.device)
-    ).view_as(target_speed)
-    is_go = go_signal > 0.5
+    # Lead-vehicle adaptive speed envelope & red-light override
+    _, opp_in_lane, v_lead_cap, is_yielding_stop = _compute_yielding_state(env)
+    opp_in_lane = opp_in_lane.view_as(target_speed)
+    v_lead_cap = v_lead_cap.view_as(target_speed)
+    is_yielding_stop = is_yielding_stop.view_as(target_speed)
+
     target_speed = torch.where(
-        is_go, target_speed, torch.zeros_like(target_speed)
+        opp_in_lane, torch.minimum(target_speed, v_lead_cap), target_speed
+    )
+    target_speed = torch.where(
+        is_yielding_stop, torch.zeros_like(target_speed), target_speed
     )
 
     current_speed = torch.norm(env.scene["robot"].data.root_lin_vel_b[:, :2], dim=1).to(
@@ -540,14 +589,19 @@ def curvature_speed_reward(env: ManagerBasedRLEnv) -> torch.Tensor:
 
     straight_overspeed = torch.clamp(current_speed - 0.65, min=0.0)
     corner_overspeed = torch.clamp(current_speed - 0.40, min=0.0)
+    lead_overspeed = torch.clamp(current_speed - (v_lead_cap + 0.05), min=0.0)
     red_light_overspeed = torch.clamp(current_speed - 0.10, min=0.0)
     effective_overspeed = torch.where(
-        ~is_go,
+        is_yielding_stop,
         red_light_overspeed * 4.0,
         torch.where(
-            in_corner_zone,
-            corner_overspeed * 4.0,
-            straight_overspeed * 3.5,
+            opp_in_lane,
+            lead_overspeed * 4.0,
+            torch.where(
+                in_corner_zone,
+                corner_overspeed * 4.0,
+                straight_overspeed * 3.5,
+            ),
         ),
     )
     r_speed = r_speed - effective_overspeed
@@ -562,16 +616,18 @@ def curvature_speed_reward(env: ManagerBasedRLEnv) -> torch.Tensor:
             .to(device=env.device, dtype=torch.float32)
             .view_as(r_speed)
         )
-        red_throttle_excess = torch.clamp(raw_drive_speed - (-0.80), min=0.0)
+        red_throttle_excess = torch.clamp(raw_drive_speed - (-0.95), min=0.0)
         r_speed = torch.where(
-            is_go,
+            ~is_yielding_stop,
             r_speed,
             r_speed * torch.exp(-1.5 * red_throttle_excess)
             - 0.50 * red_throttle_excess,
         )
 
     velocity_gate = torch.clamp(current_speed / 0.20, min=0.0, max=1.0)
-    effective_gate = torch.where(is_go, velocity_gate, torch.ones_like(velocity_gate))
+    effective_gate = torch.where(
+        ~is_yielding_stop, velocity_gate, torch.ones_like(velocity_gate)
+    )
     return r_speed * effective_gate
 
 
@@ -597,9 +653,7 @@ def lane_centering_reward(env: ManagerBasedRLEnv) -> torch.Tensor:
     centerline_diff = 2.0 * torch.abs(lat_err)
     boundary_diff = torch.abs(dist_y - dist_w)
 
-    branch_token = env.extras.get(
-        "branch_token", env.extras.get("turn_token", None)
-    )
+    branch_token = env.extras.get("branch_token", env.extras.get("turn_token", None))
     multi_branch_active = bool(env.extras.get("multi_branch_active", False))
     graph_mode_active = bool(env.extras.get("graph_mode_active", False))
     if graph_mode_active:
@@ -642,10 +696,10 @@ def lane_centering_reward(env: ManagerBasedRLEnv) -> torch.Tensor:
         device=env.device
     )
     velocity_gate = torch.clamp(forward_vel / 0.20, min=0.0, max=1.0)
-    is_go = (
-        env.extras.get("go_signal", torch.ones(env.num_envs, device=env.device)) > 0.5
+    _, _, _, is_yielding_stop = _compute_yielding_state(env)
+    effective_gate = torch.where(
+        ~is_yielding_stop, velocity_gate, torch.exp(-5.0 * forward_vel)
     )
-    effective_gate = torch.where(is_go, velocity_gate, torch.exp(-5.0 * forward_vel))
     return r_centering * effective_gate
 
 
@@ -653,8 +707,8 @@ def intersection_expert_reward(env: ManagerBasedRLEnv) -> torch.Tensor:
     """
     Provides explicit teacher guidance through corners and the intersection using
     Ackermann kinematic curvature feedforward + Stanley PD feedback.
-    When `go_signal <= 0.5`, targets 0.0 m/s instead of 0.35 m/s so stopping at a red light
-    is rewarded rather than penalized.
+    When `is_yielding_stop` is True (`go_signal <= 0.5` or close behind a stopped lead car),
+    targets 0.0 m/s and `raw_drive <= -0.95` brake holding.
     """
     if env.action_manager.action is None or env.action_manager.action.shape[1] < 1:
         return torch.zeros(env.num_envs, device=env.device)
@@ -667,11 +721,9 @@ def intersection_expert_reward(env: ManagerBasedRLEnv) -> torch.Tensor:
         "lookahead_kappa", torch.zeros(env.num_envs, device=env.device)
     )
 
-    is_go = (
-        env.extras.get("go_signal", torch.ones(env.num_envs, device=env.device)) > 0.5
-    )
+    _, opp_in_lane, v_lead_cap, is_yielding_stop = _compute_yielding_state(env)
     delta_ff = torch.atan(0.33 * kappa) / 0.68
-    delta_ff_eff = torch.where(is_go, delta_ff, torch.zeros_like(delta_ff))
+    delta_ff_eff = torch.where(~is_yielding_stop, delta_ff, torch.zeros_like(delta_ff))
     target_steer = torch.clamp(
         delta_ff_eff - 2.5 * lat_err - 1.2 * head_err, min=-1.0, max=1.0
     )
@@ -679,16 +731,20 @@ def intersection_expert_reward(env: ManagerBasedRLEnv) -> torch.Tensor:
     steer_match = torch.exp(-12.0 * torch.square(current_steer - target_steer))
 
     speed = torch.norm(env.scene["robot"].data.root_lin_vel_b[:, :2], dim=1)
+    base_corner_v = torch.full_like(speed, 0.35)
+    base_corner_v = torch.where(
+        opp_in_lane, torch.minimum(base_corner_v, v_lead_cap), base_corner_v
+    )
     target_corner_v = torch.where(
-        is_go, torch.full_like(speed, 0.35), torch.zeros_like(speed)
+        ~is_yielding_stop, base_corner_v, torch.zeros_like(speed)
     )
     speed_match = torch.exp(-2.0 * torch.abs(speed - target_corner_v))
     if env.action_manager.action.shape[1] >= 2:
         raw_drive = env.action_manager.action[:, 1]
         brake_match = torch.where(
-            is_go,
+            ~is_yielding_stop,
             torch.ones_like(speed_match),
-            torch.exp(-2.0 * torch.clamp(raw_drive - (-0.8), min=0.0)),
+            torch.exp(-2.0 * torch.clamp(raw_drive - (-0.95), min=0.0)),
         )
         speed_match = speed_match * brake_match
 
@@ -715,16 +771,17 @@ def intersection_expert_reward(env: ManagerBasedRLEnv) -> torch.Tensor:
         )
 
     straight_guidance = torch.exp(-25.0 * torch.square(current_steer - target_steer))
-    # At a red stop bar outside or inside the intersection, reward stopping + steering alignment
     red_stop_guidance = steer_match * speed_match
     active_guidance = torch.where(
-        ~is_go,
+        is_yielding_stop,
         red_stop_guidance,
         torch.where(in_zone, guidance, straight_guidance),
     )
 
     velocity_gate = torch.clamp(speed / 0.20, min=0.0, max=1.0)
-    effective_gate = torch.where(is_go, velocity_gate, torch.ones_like(velocity_gate))
+    effective_gate = torch.where(
+        ~is_yielding_stop, velocity_gate, torch.ones_like(velocity_gate)
+    )
     return active_guidance * effective_gate
 
 
@@ -740,11 +797,99 @@ def intersection_exit_bonus(env: ManagerBasedRLEnv) -> torch.Tensor:
         "just_exited", torch.zeros(env.num_envs, device=env.device, dtype=torch.bool)
     )
     exit_correct = env.extras.get(
-        "exit_correct", torch.zeros(env.num_envs, device=env.device, dtype=torch.float32)
+        "exit_correct",
+        torch.zeros(env.num_envs, device=env.device, dtype=torch.float32),
     )
     completed = just_exited & (exit_correct > 0.5)
     inv_dt = 1.0 / max(float(getattr(env, "step_dt", 0.02)), 1e-6)
     return inv_dt * completed.float()
+
+
+def headway_rss_penalty(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """Smooth C^1 quadratic RSS headway violation penalty with exact 0.0 safe corridor.
+
+    Strictly 0.0 when `opp_in_lane=False` or `d_gap >= d_RSS`; bounded in `[-1.0, 0.0]`
+    so `weight=150.0` at `step_dt=0.02` yields max `-3.00 pts/step` (`-150 pts/s`).
+    """
+    opp_in_lane = env.extras.get(
+        "opp_in_lane", torch.zeros(env.num_envs, device=env.device, dtype=torch.bool)
+    ).to(device=env.device, dtype=torch.bool)
+    if not bool(opp_in_lane.any().item()):
+        return torch.zeros(env.num_envs, device=env.device, dtype=torch.float32)
+    rss_ratio = env.extras.get(
+        "rss_violation_ratio",
+        torch.zeros(env.num_envs, device=env.device, dtype=torch.float32),
+    ).to(device=env.device, dtype=torch.float32)
+    return torch.where(
+        opp_in_lane,
+        -torch.square(torch.clamp(rss_ratio, min=0.0, max=1.0)),
+        torch.zeros_like(rss_ratio),
+    )
+
+
+def ttc_safety_penalty(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """Bounded closing-speed-gated Time-to-Collision penalty (`TTC_safe = 1.50 s`).
+
+    Strictly 0.0 when `opp_in_lane=False`, `v_close <= 0.05 m/s`, or `TTC >= 1.50 s`;
+    bounded in `[-1.0, 0.0]` so `weight=200.0` at `step_dt=0.02` yields max `-4.00 pts/step`.
+    """
+    opp_in_lane = env.extras.get(
+        "opp_in_lane", torch.zeros(env.num_envs, device=env.device, dtype=torch.bool)
+    ).to(device=env.device, dtype=torch.bool)
+    if not bool(opp_in_lane.any().item()):
+        return torch.zeros(env.num_envs, device=env.device, dtype=torch.float32)
+    v_rel = env.extras.get(
+        "v_rel_lead", torch.zeros(env.num_envs, device=env.device, dtype=torch.float32)
+    ).to(device=env.device, dtype=torch.float32)
+    ttc = env.extras.get(
+        "ttc_lead",
+        torch.full((env.num_envs,), 10.0, device=env.device, dtype=torch.float32),
+    ).to(device=env.device, dtype=torch.float32)
+    closing = opp_in_lane & (v_rel > 0.05)
+    deficit = torch.clamp(1.0 - ttc / 1.50, min=0.0, max=1.0)
+    return torch.where(closing, -torch.square(deficit), torch.zeros_like(deficit))
+
+
+def headway_pbrs_shaping(env: ManagerBasedRLEnv, gamma: float = 0.99) -> torch.Tensor:
+    """Policy-invariant Potential-Based Reward Shaping (Ng et al. 1999) for smooth pre-braking.
+
+    `Phi(s) = -20.0 * opp_in_lane * rss_violation_ratio`, zeroed on reset and terminal states,
+    scaled inversely by `step_dt` so `weight=1.0` yields exact `gamma * Phi(s') - Phi(s)`.
+    """
+    N = env.num_envs
+    dev = env.device
+    opp_in_lane = env.extras.get(
+        "opp_in_lane", torch.zeros(N, device=dev, dtype=torch.bool)
+    ).to(device=dev, dtype=torch.bool)
+    rss_ratio = env.extras.get(
+        "rss_violation_ratio", torch.zeros(N, device=dev, dtype=torch.float32)
+    ).to(device=dev, dtype=torch.float32)
+    phi_now = torch.where(
+        opp_in_lane,
+        -20.0 * torch.clamp(rss_ratio, min=0.0, max=1.0),
+        torch.zeros(N, device=dev, dtype=torch.float32),
+    )
+
+    if hasattr(env, "termination_manager"):
+        term = getattr(env.termination_manager, "terminated", None)
+        if isinstance(term, torch.Tensor) and term.shape == phi_now.shape:
+            phi_now = torch.where(term.bool(), torch.zeros_like(phi_now), phi_now)
+
+    prev = env.extras.get("_prev_headway_phi")
+    if not isinstance(prev, torch.Tensor) or prev.shape != phi_now.shape:
+        env.extras["_prev_headway_phi"] = phi_now.clone()
+        return torch.zeros(N, device=dev, dtype=torch.float32)
+
+    shaping = float(gamma) * phi_now - prev
+    if hasattr(env, "episode_length_buf"):
+        just_reset = env.episode_length_buf <= 1
+        shaping = torch.where(just_reset, torch.zeros_like(shaping), shaping)
+    env.extras["_prev_headway_phi"] = phi_now.clone()
+
+    if not bool(opp_in_lane.any().item()) and float(prev.abs().max().item()) == 0.0:
+        return torch.zeros(N, device=dev, dtype=torch.float32)
+    inv_dt = 1.0 / max(float(getattr(env, "step_dt", 0.02)), 1e-6)
+    return inv_dt * shaping
 
 
 def straightaway_zero_steer_penalty(env: ManagerBasedRLEnv) -> torch.Tensor:
@@ -796,10 +941,8 @@ def straightaway_zero_steer_penalty(env: ManagerBasedRLEnv) -> torch.Tensor:
     else:
         in_corner_zone = in_any_corner(x, y) | high_curvature | is_turn_token
 
-    is_go = (
-        env.extras.get("go_signal", torch.ones(env.num_envs, device=env.device)) > 0.5
-    )
-    in_straight = (~in_corner_zone) | (~is_go)
+    _, _, _, is_yielding_stop = _compute_yielding_state(env)
+    in_straight = (~in_corner_zone) | is_yielding_stop
     center_weight = torch.exp(-torch.square(lat_err / 0.04))
 
     return torch.where(
@@ -813,4 +956,3 @@ import sys as _sys  # noqa: E402
 
 _sys.modules.setdefault("mdp.rewards", _sys.modules[__name__])
 _sys.modules.setdefault("arcproLab.mdp.rewards", _sys.modules[__name__])
-

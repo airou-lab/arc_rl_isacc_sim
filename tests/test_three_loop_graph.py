@@ -43,7 +43,7 @@ import mdp.terminations as mdp_term  # noqa: E402
 import mdp.track_manager as tm_mod  # noqa: E402
 import sentinel_utils as su  # noqa: E402
 from agents.skrl_models import ARCProActor  # noqa: E402
-from mdp.road_manager import RoadManager, get_road_manager  # noqa: E402
+from mdp.road_manager import get_road_manager  # noqa: E402
 from mdp.track_graph import (  # noqa: E402
     EDGE_DEST_JUNCTION,
     EDGE_NAMES,
@@ -152,7 +152,9 @@ class _DummyScene(dict):
     def __init__(self, num_envs: int, device: str = "cpu"):
         super().__init__(robot=_DummyRobot(num_envs, device), sensors={})
         self.num_envs = num_envs
-        self.env_origins = torch.zeros((num_envs, 3), dtype=torch.float32, device=device)
+        self.env_origins = torch.zeros(
+            (num_envs, 3), dtype=torch.float32, device=device
+        )
 
 
 class _DummyEnv:
@@ -171,7 +173,9 @@ class _DummyEnv:
         )
 
 
-def _set_robot_pose(env: _DummyEnv, x: float, y: float, wp_yaw: float, z: float = 0.12) -> None:
+def _set_robot_pose(
+    env: _DummyEnv, x: float, y: float, wp_yaw: float, z: float = 0.12
+) -> None:
     """Place env 0 robot at (x, y, z) facing travel direction (tangent_yaw = wp_yaw - pi)."""
     # In observations/track_topology: obs_yaw = phys_yaw + pi; aligned when obs_yaw == wp_yaw => phys_yaw = wp_yaw - pi
     phys_yaw = wp_yaw - math.pi
@@ -201,7 +205,9 @@ def test_graph_geometry_24_routes_zero_boundary_violations_and_smooth_curvature(
     in_counts = [0] * NUM_EDGES
     for e in range(NUM_EDGES):
         outs = EDGE_TRANSITIONS[e]
-        assert len(set(outs)) == 3, f"Edge {EDGE_NAMES[e]} must branch to 3 distinct edges"
+        assert len(set(outs)) == 3, (
+            f"Edge {EDGE_NAMES[e]} must branch to 3 distinct edges"
+        )
         for b, nxt in enumerate(outs):
             r = e * 3 + b
             assert int(graph.route_next_edge[r].item()) == nxt
@@ -209,7 +215,9 @@ def test_graph_geometry_24_routes_zero_boundary_violations_and_smooth_curvature(
             # but nxt must be a valid edge 0..7.
             assert 0 <= nxt < NUM_EDGES
             in_counts[nxt] += 1
-    assert all(c == 3 for c in in_counts), f"Expected uniform in-degree 3 across all 8 edges, got {in_counts}"
+    assert all(c == 3 for c in in_counts), (
+        f"Expected uniform in-degree 3 across all 8 edges, got {in_counts}"
+    )
 
     # Verify boundary clearance against exact USD boundary point cloud
     bounds_path = os.path.join(ARCPRO_LAB_DIR, "mdp", "track_boundaries_1x.npz")
@@ -247,14 +255,22 @@ def test_graph_geometry_24_routes_zero_boundary_violations_and_smooth_curvature(
         conn_k = kappas[e_end:c_end]
         peak_abs_k = float(np.max(np.abs(conn_k)))
         worst_conn_k = max(worst_conn_k, peak_abs_k)
-        assert peak_abs_k <= 1.70, f"Route {r} connector too sharp: max|k|={peak_abs_k:.3f}"
+        assert peak_abs_k <= 1.70, (
+            f"Route {r} connector too sharp: max|k|={peak_abs_k:.3f}"
+        )
         branch = r % 3
         if branch == 0:  # Left
-            assert float(np.max(conn_k)) > 0.50, f"Route {r} Left missing positive kappa"
+            assert float(np.max(conn_k)) > 0.50, (
+                f"Route {r} Left missing positive kappa"
+            )
         elif branch == 1:  # Straight
-            assert peak_abs_k < 0.25, f"Route {r} Straight has excess curvature {peak_abs_k:.3f}"
+            assert peak_abs_k < 0.25, (
+                f"Route {r} Straight has excess curvature {peak_abs_k:.3f}"
+            )
         else:  # Right
-            assert float(np.min(conn_k)) < -0.50, f"Route {r} Right missing negative kappa"
+            assert float(np.min(conn_k)) < -0.50, (
+                f"Route {r} Right missing negative kappa"
+            )
 
     assert worst_conn_k <= 1.70
     assert len(EDGE_DEST_JUNCTION) == NUM_EDGES
@@ -291,14 +307,24 @@ def test_graph_12_spawns_centered_3d_elevation_and_yaw_convention():
         r_id_t = torch.tensor([e_id * 3], dtype=torch.long)
         tm.reset_indices(new_pos=pos_t, route_ids=r_id_t)
         lat_err, head_err, _ = tm.compute_errors(pos_t, obs_yaw_t, route_ids=r_id_t)
-        assert abs(float(lat_err.item())) < 0.03, f"Spawn S{idx:02d} lat_err={lat_err.item():.4f}"
-        assert abs(float(head_err.item())) < 0.08, f"Spawn S{idx:02d} head_err={head_err.item():.4f}"
+        assert abs(float(lat_err.item())) < 0.03, (
+            f"Spawn S{idx:02d} lat_err={lat_err.item():.4f}"
+        )
+        assert abs(float(head_err.item())) < 0.08, (
+            f"Spawn S{idx:02d} head_err={head_err.item():.4f}"
+        )
 
     # S08 (EAST_CCW mid-loop) must be on the flat Leg 2 Eastbound runway (yaw ~ 0 rad, Z ~ 0m)
-    assert abs(float(spawns[8, 3])) < 0.10, f"S08 yaw should be ~0 rad (East), got {spawns[8, 3]:.3f}"
-    assert abs(float(spawns[8, 2])) < 0.10, f"S08 should be flat Z~0, got {spawns[8, 2]:.3f}"
+    assert abs(float(spawns[8, 3])) < 0.10, (
+        f"S08 yaw should be ~0 rad (East), got {spawns[8, 3]:.3f}"
+    )
+    assert abs(float(spawns[8, 2])) < 0.10, (
+        f"S08 should be flat Z~0, got {spawns[8, 2]:.3f}"
+    )
     # S11 (OUTER_CW mid-loop) must be elevated on the 3D hill (1.0m < Z < 3.0m)
-    assert 1.0 < float(spawns[11, 2]) < 3.0, f"S11 expected 3D hill Z in (1, 3), got {spawns[11, 2]:.3f}"
+    assert 1.0 < float(spawns[11, 2]) < 3.0, (
+        f"S11 expected 3D hill Z in (1, 3), got {spawns[11, 2]:.3f}"
+    )
 
 
 def test_multi_junction_closed_graph_handoff_and_rewards():
@@ -338,7 +364,9 @@ def test_multi_junction_closed_graph_handoff_and_rewards():
         )
         invalidate_step_cache(env)
         term_pre = mdp_term.white_line_contact(env)
-        assert not bool(term_pre[0].item()), f"Leg {leg_idx} false termination on approach"
+        assert not bool(term_pre[0].item()), (
+            f"Leg {leg_idx} false termination on approach"
+        )
         assert float(env.extras["turn_token"][0].item()) == 0.0, (
             f"Leg {leg_idx}: turn_token must stay 0.0 at 1.03m straight chute (outside 0.46m window)"
         )
@@ -350,7 +378,9 @@ def test_multi_junction_closed_graph_handoff_and_rewards():
         tm.last_indices = torch.tensor([e_end - 30], dtype=torch.long)
         invalidate_step_cache(env)
         term_app = mdp_term.white_line_contact(env)
-        assert not bool(term_app[0].item()), f"Leg {leg_idx} false termination in junction approach"
+        assert not bool(term_app[0].item()), (
+            f"Leg {leg_idx} false termination in junction approach"
+        )
         assert float(env.extras["turn_token"][0].item()) == cmd_token, (
             f"Leg {leg_idx}: expected turn_token={cmd_token} in tight pre-turn window, got {env.extras['turn_token'][0].item()}"
         )
@@ -362,7 +392,9 @@ def test_multi_junction_closed_graph_handoff_and_rewards():
         tm.last_indices = torch.tensor([h_idx + 2], dtype=torch.long)
         invalidate_step_cache(env)
         term_ho = mdp_term.white_line_contact(env)
-        assert not bool(term_ho[0].item()), f"Leg {leg_idx} false termination at handoff"
+        assert not bool(term_ho[0].item()), (
+            f"Leg {leg_idx} false termination at handoff"
+        )
 
         # Handoff verification
         assert int(rm.get_current_edge_ids()[0].item()) == expected_next_edge
@@ -372,7 +404,9 @@ def test_multi_junction_closed_graph_handoff_and_rewards():
 
         # intersection_exit_bonus must deliver exact +25.0 when multiplied by weight=25.0 and step_dt=0.02
         exit_rew = mdp_rew.intersection_exit_bonus(env)
-        assert math.isclose(float(exit_rew[0].item()) * 25.0 * env.step_dt, 25.0, abs_tol=1e-4)
+        assert math.isclose(
+            float(exit_rew[0].item()) * 25.0 * env.step_dt, 25.0, abs_tol=1e-4
+        )
 
         # waypoint_progress_reward must produce 0.0 (no wrap/jump spike!) on the route handoff step
         prog_ho = mdp_rew.waypoint_progress_reward(env)
@@ -401,7 +435,9 @@ def test_multi_junction_closed_graph_handoff_and_rewards():
     invalidate_step_cache(env)
     assert not bool(mdp_term.white_line_contact(env)[0].item())
     prog_outer = mdp_rew.waypoint_progress_reward(env)
-    assert float(prog_outer[0].item()) > 0.0, "OUTER route must earn positive progress past idx 5000"
+    assert float(prog_outer[0].item()) > 0.0, (
+        "OUTER route must earn positive progress past idx 5000"
+    )
     fwd_wps = tm.get_forward_waypoints(
         env.scene["robot"].data.root_pos_w[:, :2],
         torch.tensor([float(wp_b[2])], dtype=torch.float32),
@@ -416,14 +452,18 @@ def test_multi_junction_closed_graph_handoff_and_rewards():
     # Verify EAST_CW legally driving South through M005's old wrong_lane_north box (X in [-3.50, -2.56])
     rm.set_route_state(edge_ids=3, mission_tokens=0.0)
     r_east_cw = int(rm.get_active_route_ids()[0].item())
-    ecw_wps = graph.route_waypoints[r_east_cw, : int(graph.route_edge_end_idx[r_east_cw].item())]
+    ecw_wps = graph.route_waypoints[
+        r_east_cw, : int(graph.route_edge_end_idx[r_east_cw].item())
+    ]
     in_old_wrong_box = (
         (ecw_wps[:, 0] >= -3.50)
         & (ecw_wps[:, 0] < -2.56)
         & (ecw_wps[:, 1] >= -3.50)
         & (ecw_wps[:, 1] <= 2.20)
     )
-    assert bool(in_old_wrong_box.any().item()), "Expected EAST_CW to pass through old M005 wrong_lane_north box"
+    assert bool(in_old_wrong_box.any().item()), (
+        "Expected EAST_CW to pass through old M005 wrong_lane_north box"
+    )
     sample_idx = int(torch.nonzero(in_old_wrong_box, as_tuple=False)[0].item())
     wp_ecw = ecw_wps[sample_idx]
     _set_robot_pose(env, float(wp_ecw[0]), float(wp_ecw[1]), float(wp_ecw[2]))
@@ -439,8 +479,12 @@ def test_multi_junction_closed_graph_handoff_and_rewards():
     # Verify OUTER_CCW legally driving East of X > -2.08 does NOT trigger M005 off_cliff_east
     rm.set_route_state(edge_ids=7, mission_tokens=0.0)
     r_occw = int(rm.get_active_route_ids()[0].item())
-    occw_wps = graph.route_waypoints[r_occw, : int(graph.route_edge_end_idx[r_occw].item())]
-    in_old_cliff = (occw_wps[:, 0] > -2.08) & (occw_wps[:, 1] >= -7.50) & (occw_wps[:, 1] <= -3.60)
+    occw_wps = graph.route_waypoints[
+        r_occw, : int(graph.route_edge_end_idx[r_occw].item())
+    ]
+    in_old_cliff = (
+        (occw_wps[:, 0] > -2.08) & (occw_wps[:, 1] >= -7.50) & (occw_wps[:, 1] <= -3.60)
+    )
     if bool(in_old_cliff.any().item()):
         idx_c = int(torch.nonzero(in_old_cliff, as_tuple=False)[0].item())
         wp_c = occw_wps[idx_c]
@@ -481,7 +525,9 @@ def test_graph_mode_stage1_allowed_tokens_force_edge_and_m005_zero_bonus(monkeyp
     assert rm.is_graph_mode_active() is True
     assert rm.allowed_tokens.tolist() == [-1.0, 0.0]
     sampled_vals = set(rm.mission_tokens.view(-1).tolist())
-    assert sampled_vals.issubset({-1.0, 0.0}), f"Unexpected token outside Stage 1 pool: {sampled_vals}"
+    assert sampled_vals.issubset({-1.0, 0.0}), (
+        f"Unexpected token outside Stage 1 pool: {sampled_vals}"
+    )
 
     env_48 = _DummyEnv(num_envs=48, device="cpu")
     env_ids = torch.arange(48, dtype=torch.long)
@@ -499,7 +545,9 @@ def test_graph_mode_stage1_allowed_tokens_force_edge_and_m005_zero_bonus(monkeyp
     assert set(rm.mission_tokens.view(-1).tolist()).issubset({-1.0, 0.0})
 
 
-def test_warm_start_log_std_unfreeze_and_sentinel_multi_branch_guards(monkeypatch, tmp_path):
+def test_warm_start_log_std_unfreeze_and_sentinel_multi_branch_guards(
+    monkeypatch, tmp_path
+):
     """Verify warm-start log_std unfreeze math and AutonomousSentinel multi-branch flag/guard invariants."""
     # 1. Warm-start log_std unfreeze: -11.26 (pinned sigma=0.1353) -> -0.5 (active sigma~0.2938, grad > 0.5)
     obs_space = gym.spaces.Box(low=-float("inf"), high=float("inf"), shape=(25100,))
@@ -597,15 +645,21 @@ def test_warm_start_log_std_unfreeze_and_sentinel_multi_branch_guards(monkeypatc
         for i in range(20)
     ]
     monkeypatch.setattr(su, "check_process_status", lambda log_file=None: fake_proc)
-    monkeypatch.setattr(su, "parse_recent_metrics", lambda max_lines=300, log_file=None: fake_batches)
+    monkeypatch.setattr(
+        su, "parse_recent_metrics", lambda max_lines=300, log_file=None: fake_batches
+    )
 
     sent.state["apex_cliff_eval_start_step"] = 290000
     sent.state["step_window_max_len"] = 120
     sent.state["wall_hugging_consecutive_count"] = 20
     ok, failures, diag = sent.run_health_check()
-    assert ok is True, f"Multi-branch mode should skip Sentinels 2 & 3, got failures={failures}"
+    assert ok is True, (
+        f"Multi-branch mode should skip Sentinels 2 & 3, got failures={failures}"
+    )
     assert diag["sentinels"]["sentinel_2_apex_cliff"]["skipped"] == "multi_branch_mode"
-    assert diag["sentinels"]["sentinel_3_wall_hugging"]["skipped"] == "multi_branch_mode"
+    assert (
+        diag["sentinels"]["sentinel_3_wall_hugging"]["skipped"] == "multi_branch_mode"
+    )
 
     # Sentinel 4 (NaN collapse) must STILL trigger in multi-branch mode!
     nan_batches = list(fake_batches)
@@ -620,7 +674,9 @@ def test_warm_start_log_std_unfreeze_and_sentinel_multi_branch_guards(monkeypatc
         wp_step=5.0,
         raw_timestamp=1200.0,
     )
-    monkeypatch.setattr(su, "parse_recent_metrics", lambda max_lines=300, log_file=None: nan_batches)
+    monkeypatch.setattr(
+        su, "parse_recent_metrics", lambda max_lines=300, log_file=None: nan_batches
+    )
     ok_nan, failures_nan, _ = sent.run_health_check()
     assert ok_nan is False
     assert any("POLICY_COLLAPSE" in f for f in failures_nan)

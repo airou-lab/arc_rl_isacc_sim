@@ -5,6 +5,7 @@
 
 import math
 import sys
+
 import torch
 
 try:
@@ -19,6 +20,7 @@ except ImportError:
         def __init__(self, name: str = "robot"):
             self.name = name
 
+
 try:
     from mdp.track_topology import (
         BOUNDARY_CONTACT_WHITE_CORNER,
@@ -31,7 +33,6 @@ try:
         OFF_ROAD_SHOULDER_DIST_Y,
         OFF_ROAD_SHOULDER_LAT_ERR,
         compute_step_road_state,
-        in_any_corner,
         in_bend_turn,
         in_branch_permeable_gate,
         in_c1_turn,
@@ -56,7 +57,6 @@ except ImportError:
         OFF_ROAD_SHOULDER_DIST_Y,
         OFF_ROAD_SHOULDER_LAT_ERR,
         compute_step_road_state,
-        in_any_corner,
         in_bend_turn,
         in_branch_permeable_gate,
         in_c1_turn,
@@ -121,10 +121,7 @@ def white_line_contact(
         is_corner = (effective_kappa > BOUNDARY_CORNER_KAPPA_THRESH) | jct_zone
     else:
         corner_zone = (
-            in_c1_turn(x, y)
-            | in_c2_turn(x, y)
-            | in_bend_turn(x, y)
-            | in_c4_turn(x, y)
+            in_c1_turn(x, y) | in_c2_turn(x, y) | in_bend_turn(x, y) | in_c4_turn(x, y)
         )
         is_corner = (effective_kappa > BOUNDARY_CORNER_KAPPA_THRESH) | corner_zone
 
@@ -150,11 +147,17 @@ def white_line_contact(
         permeable_white_mask = in_stop_bar(x, y, dist_g) & (~jct_zone)
         off_cliff_east = torch.zeros_like(is_corner)
         # Universal RHD oncoming-lane check outside 4-way junction interior (symmetric to off_road_shoulder):
-        wrong_lane = (~jct_zone) & (lat_err > -OFF_ROAD_SHOULDER_LAT_ERR) & (dist_w > 0.15)
+        wrong_lane = (
+            (~jct_zone) & (lat_err > -OFF_ROAD_SHOULDER_LAT_ERR) & (dist_w > 0.15)
+        )
         inter_box = jct_zone
     else:
         permeable_white_mask = in_branch_permeable_gate(
-            x, y, dist_g, turn_token=branch_token, multi_branch_active=multi_branch_active
+            x,
+            y,
+            dist_g,
+            turn_token=branch_token,
+            multi_branch_active=multi_branch_active,
         )
         off_cliff_east = in_off_cliff_east(
             x, y, turn_token=branch_token, multi_branch_active=multi_branch_active
@@ -259,21 +262,26 @@ def stagnation_termination(
     else:
         stop_bar_mask = torch.zeros_like(is_go, dtype=torch.bool)
 
-    holding_at_red = (~is_go) | (stop_bar_mask & (~is_go))
+    is_blocked = env.extras.get(
+        "is_blocked_by_lead", torch.zeros_like(is_go, dtype=torch.bool)
+    )
+    holding_legally = (~is_go) | (stop_bar_mask & (~is_go)) | is_blocked
 
     timer = env.extras["stagnation_term_timer"]
     snapshot = env.extras["stagnation_term_snapshot"]
 
-    # Freeze/reset timer and snapshot while legally holding at a red light so
-    # departing when the light turns green starts with a full 100-step window.
-    timer = torch.where(holding_at_red, torch.zeros_like(timer), timer + 1)
-    snapshot = torch.where(holding_at_red, cum_wp.clone(), snapshot)
+    # Freeze/reset timer and snapshot while legally holding at a red light or queued behind
+    # a stopped lead vehicle so departing once traffic clears gets a full 100-step window.
+    timer = torch.where(holding_legally, torch.zeros_like(timer), timer + 1)
+    snapshot = torch.where(holding_legally, cum_wp.clone(), snapshot)
 
     # Every 100 steps (2 seconds), it MUST have progressed at least 25 waypoints (~0.25m, 0.13 m/s)
-    check_now = (timer >= 100) & (~holding_at_red)
+    check_now = (timer >= 100) & (~holding_legally)
     progress = cum_wp - snapshot
 
-    stagnated = (progress < 25.0) & check_now & past_grace & is_go & (~holding_at_red)
+    stagnated = (
+        (progress < 25.0) & check_now & past_grace & is_go & (~holding_legally)
+    )
 
     # Reset snapshot and timer for envs that were checked
     env.extras["stagnation_term_snapshot"] = torch.where(
@@ -326,8 +334,39 @@ def ground_contact_termination(
     return (~is_spawn) & (max_force > threshold)
 
 
+def inter_car_collision(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """Terminates on exact 2D OBB SAT inter-vehicle collision computed in `compute_step_road_state()`.
+
+    Strictly returns all-False when `ARCPRO_TRAFFIC_STAGE=0` (zero regression on M005/M006).
+    """
+    collided = env.extras.get(
+        "inter_car_collision",
+        torch.zeros(env.num_envs, dtype=torch.bool, device=env.device),
+    )
+    if not isinstance(collided, torch.Tensor):
+        return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+    is_spawn = (
+        env.episode_length_buf < 10
+        if hasattr(env, "episode_length_buf")
+        else torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+    )
+    return (~is_spawn) & collided.to(device=env.device, dtype=torch.bool)
+
+
+def episode_timeout(env: ManagerBasedRLEnv) -> torch.Tensor:
+    """Truncates episodes when `episode_length_buf` reaches `max_episode_length`.
+
+    Wired with `time_out=True` in `TerminationCfg` so `ARCPRO_EPISODE_LENGTH_S`
+    populates `env.reset_time_outs` (truncated) without triggering `termination_penalty`
+    (`env.reset_terminated`) and while preserving GAE value bootstrapping in `TelemetryPPO`.
+    """
+    max_len = getattr(env, "max_episode_length", None)
+    if max_len is None or not hasattr(env, "episode_length_buf"):
+        return torch.zeros(env.num_envs, dtype=torch.bool, device=env.device)
+    return env.episode_length_buf >= int(max_len)
+
+
 import sys as _sys  # noqa: E402
 
 _sys.modules.setdefault("mdp.terminations", _sys.modules[__name__])
 _sys.modules.setdefault("arcproLab.mdp.terminations", _sys.modules[__name__])
-

@@ -66,3 +66,24 @@
   1. Restricted `in_branch_permeable_gate()` strictly to `in_stop_bar` and the legacy Sector 4 `C2` open-branch corridor (`~in_four_way_junction(x, y)`), keeping all `J55`/`J18` white corner curbs 100% lethal and penalized; extended branch-aware `pre_turn_lead = 65` (`~0.67m`) for Right turns and red-light holds.
   2. Added `ARCProCritic._canonicalize_telemetry()` (folding `turn_token > 0` into the Left-turn mirror frame via `TELEMETRY_MIRROR_SIGNS` for `0.000000` Left/Right Critic asymmetry), per-slot `_min_obs_var` floor (`[0.25, 1.0, 1.0, 1e-4, ...]`), and `_load_from_state_dict` auto-zeroing of collapsed (`var <= 1.5e-4`) curriculum slots (`go_signal`, `goal_dist`).
   3. Calibrated `StopLineDetectorConfig` to the `115°` HFOV / `15°` pitch pinhole geometry (`roi_top=0.45, roi_bottom=0.88, roi_left=0.30, roi_right=0.70`), gated `GoSignalManager` behind `ARCPRO_ENABLE_GO_SIGNAL` + 8-arm RHD `in_stop_bar` / `in_stop_bar_approach` pre-gates + `_stopped_in_zone` dwell latch, and zeroed `self._processed_actions[:, 1]` during red lights.
+
+### Issue 124: Turn-Token Starvation Past 375k, Episode Over-Cruising & Red-Light Slope Creep
+- **Root Cause (3 compounding bugs):**
+  1. `episode_length_s = 3000.0` (150,000 steps) meant non-crashing vehicles spent >95% of their rollouts cruising long flat/outer loops where `turn_token = 0.0`. By Step 425k, straightaway vision gradients completely drowned out command tokens, collapsing `straight_token_span` from `+0.2040` (Step 250k) down to `+0.0104` (desensitization causing 8 connector drift failures in 36-env audit).
+  2. Approach arm spawns were only 80% weighted, with 20% on mid-loop sections that produced zero intersection training.
+  3. Red-light brake shaping in `curvature_speed_reward` and `intersection_expert_reward` targeted `raw_drive <= -0.80`, allowing gravity to produce `0.06–0.21 m/s` slope creep under Shield-OFF.
+- **Fix:**
+  1. Rebalanced `MULTI_BRANCH_SPAWN_SPECS` to 96% approach runways (12% per arm across all 8 approach arms) and 4% mid-loop.
+  2. Configured `ARCPRO_EPISODE_LENGTH_S=180.0` for multi-branch training in `start_tmux_training.sh` and `arcpro_env_cfg.py`, increasing intersection encounters from ~40/hr to >900/hr.
+  3. Tightened `red_throttle_excess` threshold from `-0.80` to `-0.95`, forcing full electrical brake holding to eliminate creep.
+  4. Rolled back warm-start checkpoint to `agent_350000.pt` (`straight_token_span = +0.1222`, `mirror_equiv_err = 0.0`) with `--reset_log_std -0.5` to unfreeze policy exploration.
+
+### Issue 125: Unwired `time_out=True` Horizon Truncation & Phase 03 `policy_stack` Arbitration Traps
+- **Root Cause:**
+  1. `ARCPRO_EPISODE_LENGTH_S=180.0` set `env.max_episode_length = 9000` in `ARCProEnvCfg.__post_init__()`, but `TerminationCfg` lacked a `DoneTerm(..., time_out=True)` entry. In IsaacLab `ManagerBasedRLEnv`, `reset_time_outs` (`truncated`) stays permanently `False` without an explicit `time_out=True` term, allowing surviving Phase 02 envs to run `>225k` uninterrupted steps without re-sampling 96% approach spawns.
+  2. Bridging `arcproLab/policy_stack/` (`IntersectionNodeServer` / `SchedulerCore`) directly to `arcproLab/mdp/` hits 5 silent integration traps: inverted `TurnCommand` sign (`LEFT=+1` vs MDP `-1.0`), `state["yaw"]` `+pi` rear-wing offset, `v = 0.0 m/s` TTI inflation in `_time_gap_violated()` falsely granting `go_signal = 1.0` while cross-traffic is mid-junction, `LocalTransport.send_intent()` overwriting `registered_at`/`phase` on every poll, and zombie `_priority_order` queue entries on junction transitions without `clear_agent()`.
+- **Fix:**
+  1. Added `episode_timeout()` in `arcproLab/mdp/terminations.py` wired as `time_out = DoneTerm(func=mdp_done.episode_timeout, time_out=True)` in `TerminationCfg` (zero crash penalty since `termination_penalty` reads `reset_terminated`, and GAE bootstraps `next_val` on `truncated=True`).
+  2. Hosted the pure-CPU dual-intersection (`J55` + `J18`, 8-edge RHD, 288-entry conflict matrix) arbiter, `effective_speed` `v = 0` clamp, zombie-free `clear_agent()` lifecycle, and optional `LoopbackTcpTransport` inside `arcproLab/mdp/intersection_adapter.py` with zero edits to the `arcproLab/policy_stack/` submodule.
+
+

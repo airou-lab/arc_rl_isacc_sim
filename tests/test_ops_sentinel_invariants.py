@@ -56,9 +56,7 @@ def test_probe_and_debias_mask_privileged_columns_and_use_real_images(tmp_path):
     # Changing weights on column 70 (prev_drive) and other masked slots must have 0.0 effect on probed bias
     assert res_a["mu_neutral_steer"] == res_b["mu_neutral_steer"]
     assert res_a["mu_turn_steer"] == res_b["mu_turn_steer"]
-    assert (
-        res_a["mu_yellow_l_white_r_steer"] == res_b["mu_yellow_l_white_r_steer"]
-    )
+    assert res_a["mu_yellow_l_white_r_steer"] == res_b["mu_yellow_l_white_r_steer"]
 
 
 def test_debias_checkpoint_preserves_log_std_adam_moments(tmp_path):
@@ -181,8 +179,12 @@ def test_sentinel_probe_passes_equivariant_and_json_flags(tmp_path, monkeypatch)
 
 
 def test_eval_and_auditor_disable_training_augmentation_in_wrapper_ast():
-    """Verify play_skrl.py and checkpoint_auditor.py instantiate SKRLFlattenWrapper with training=False and augment=False."""
-    for script_name in ("play_skrl.py", "checkpoint_auditor.py"):
+    """Verify eval/auditor scripts instantiate SKRLFlattenWrapper with training=False and augment=False."""
+    for script_name in (
+        "play_skrl.py",
+        "checkpoint_auditor.py",
+        "phase03_compliance_auditor.py",
+    ):
         fpath = os.path.join(SCRIPTS_DIR, script_name)
         with open(fpath, "r") as f:
             tree = ast.parse(f.read(), filename=fpath)
@@ -192,7 +194,10 @@ def test_eval_and_auditor_disable_training_augmentation_in_wrapper_ast():
             for node in ast.walk(tree)
             if isinstance(node, ast.Call)
             and (
-                (isinstance(node.func, ast.Name) and node.func.id == "SKRLFlattenWrapper")
+                (
+                    isinstance(node.func, ast.Name)
+                    and node.func.id == "SKRLFlattenWrapper"
+                )
                 or (
                     isinstance(node.func, ast.Attribute)
                     and node.func.attr == "SKRLFlattenWrapper"
@@ -204,9 +209,28 @@ def test_eval_and_auditor_disable_training_augmentation_in_wrapper_ast():
             kw = {k.arg: k.value for k in call.keywords if k.arg is not None}
             assert "training" in kw, f"Missing training=... in {script_name}"
             assert "augment" in kw, f"Missing augment=... in {script_name}"
-            assert isinstance(kw["training"], ast.Constant) and kw["training"].value is False, (
-                f"Expected training=False in {script_name}"
-            )
-            assert isinstance(kw["augment"], ast.Constant) and kw["augment"].value is False, (
-                f"Expected augment=False in {script_name}"
-            )
+            assert (
+                isinstance(kw["training"], ast.Constant)
+                and kw["training"].value is False
+            ), f"Expected training=False in {script_name}"
+            assert (
+                isinstance(kw["augment"], ast.Constant) and kw["augment"].value is False
+            ), f"Expected augment=False in {script_name}"
+
+
+def test_sentinel_preserves_m007_depth_and_traffic_flags(monkeypatch):
+    """Verify AutonomousSentinel._build_start_cmd preserves ARCPRO_ENABLE_DEPTH and ARCPRO_TRAFFIC_STAGE."""
+    monkeypatch.setenv("ARCPRO_THREE_LOOP_GRAPH", "1")
+    monkeypatch.setenv("ARCPRO_RANDOMIZE_TURN_TOKENS", "1")
+    monkeypatch.setenv("ARCPRO_ENABLE_GO_SIGNAL", "1")
+    monkeypatch.setenv("ARCPRO_ENABLE_DEPTH", "1")
+    monkeypatch.setenv("ARCPRO_TRAFFIC_STAGE", "2")
+    logger = su.setup_logger(verbose=False)
+    sentinel = auto_sent.AutonomousSentinel(logger=logger, dry_run=True)
+    cmd = sentinel._build_start_cmd()
+    assert "--multi_branch" in cmd
+    assert "--enable_go_signal" in cmd
+    assert "--enable_depth" in cmd
+    assert "--traffic_stage" in cmd
+    idx = cmd.index("--traffic_stage")
+    assert cmd[idx + 1] == "2"

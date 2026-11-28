@@ -1,11 +1,11 @@
 # ClearSet Codebase Map & RAG Query Guide
 clearset_version: '1.0'
 database: '.cs/cs_codebase.db'
-last_updated: '2026-11-23T17:59:18.661116+00:00Z'
-git_commit: '8b244318d9109807b9a2f890e063131cb2d31542'
+last_updated: '2026-11-28T00:31:39.989810+00:00Z'
+git_commit: '9efaba3eae4bb55804ad0867a6bb8455aa44ba9e'
 stats:
-  total_indexed_files: 177
-  total_symbols: 1050
+  total_indexed_files: 194
+  total_symbols: 1203
 
 domain_tags:
   api:
@@ -19,14 +19,14 @@ domain_tags:
   database:
     category: 'layer'
     matching_entities: 3
-    sample_targets: ["arcproLab/policy_stack/baselines/dave2/model.py", "arcproLab/scripts/init_gsd_db.py", "arcproLab/agents/skrl_models.py"]
+    sample_targets: ["arcproLab/agents/skrl_models.py", "arcproLab/policy_stack/baselines/dave2/model.py", "arcproLab/scripts/init_gsd_db.py"]
   robotics:
     category: 'domain'
-    matching_entities: 3
-    sample_targets: ["arcproLab/arcpro_robot_cfg.py", "arcproLab/scripts/test_intersection_crossing.py", "arcproLab/scripts/list_robot_joints.py"]
+    matching_entities: 4
+    sample_targets: ["arcpro_perception_bridge/ros2_node.py", "arcproLab/arcpro_robot_cfg.py", "arcproLab/scripts/test_intersection_crossing.py", "arcproLab/scripts/list_robot_joints.py"]
   testing:
     category: 'layer'
-    matching_entities: 54
+    matching_entities: 58
     sample_targets: ["pytest.ini", "arcproLab/test_rewards.py", "arcproLab/policy_stack/pytest.ini", "arcproLab/policy_stack/tests/mock_env_utils.py", "arcproLab/policy_stack/tests/test_intersection_worker.py"]
 
 query_templates:

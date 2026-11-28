@@ -29,13 +29,11 @@ from mdp.road_manager import RoadManager, get_road_manager  # noqa: E402
 from mdp.track_manager import TrackManager, get_track_manager  # noqa: E402
 from mdp.track_topology import (  # noqa: E402
     BOUNDARY_WARN_MARGIN,
-    compute_step_road_state,
     in_branch_permeable_gate,
     in_junction_18_box,
     in_junction_55_box,
     in_multi_branch_intersection,
     in_off_cliff_east,
-    in_wrong_lane_intersection,
     invalidate_step_cache,
 )
 
@@ -120,7 +118,9 @@ class _DummyScene(dict):
             sensors={},
         )
         self.num_envs = num_envs
-        self.env_origins = torch.zeros((num_envs, 3), dtype=torch.float32, device=device)
+        self.env_origins = torch.zeros(
+            (num_envs, 3), dtype=torch.float32, device=device
+        )
 
 
 class _DummyEnv:
@@ -313,9 +313,9 @@ def test_gate2_token_gated_permeability_and_cliff_exemptions():
     cliff_mb = in_off_cliff_east(
         x_east, y_east, turn_token=tt, multi_branch_active=True
     )
-    assert bool(cliff_mb[0].item()) is True   # Left-turn agent killed at X=-1.50
+    assert bool(cliff_mb[0].item()) is True  # Left-turn agent killed at X=-1.50
     assert bool(cliff_mb[1].item()) is False  # Straight agent allowed to drive East!
-    assert bool(cliff_mb[2].item()) is True   # Right-turn agent killed at X=-1.50
+    assert bool(cliff_mb[2].item()) is True  # Right-turn agent killed at X=-1.50
 
     # 3. White-line permeability inside intersection when crossing main-loop outer white boundary
     x_inter = torch.tensor([-3.50, -3.50, -3.50], dtype=torch.float32)
@@ -328,9 +328,15 @@ def test_gate2_token_gated_permeability_and_cliff_exemptions():
     perm_mb = in_branch_permeable_gate(
         x_inter, y_inter, dg_far, turn_token=tt, multi_branch_active=True
     )
-    assert bool(perm_mb[0].item()) is False  # Left turn (-1.0): outer white line stays solid!
-    assert bool(perm_mb[1].item()) is True   # Straight (0.0): outer white crossing is permeable!
-    assert bool(perm_mb[2].item()) is True   # Right (+1.0): outer white crossing is permeable!
+    assert (
+        bool(perm_mb[0].item()) is False
+    )  # Left turn (-1.0): outer white line stays solid!
+    assert (
+        bool(perm_mb[1].item()) is True
+    )  # Straight (0.0): outer white crossing is permeable!
+    assert (
+        bool(perm_mb[2].item()) is True
+    )  # Right (+1.0): outer white crossing is permeable!
 
 
 def test_gate3_vectorized_road_manager_and_token_bound_mdp_rewards():
@@ -398,10 +404,16 @@ def test_gate3_vectorized_road_manager_and_token_bound_mdp_rewards():
 
         # 4. Verify curvature-sign-symmetric apex slack in lateral_error_reward
         env.extras["kappa"] = torch.tensor([2.0, -2.0, -2.0], dtype=torch.float32)
-        env.extras["lat_err"] = torch.tensor([0.025, -0.025, 0.025], dtype=torch.float32)
+        env.extras["lat_err"] = torch.tensor(
+            [0.025, -0.025, 0.025], dtype=torch.float32
+        )
         r_lat = mdp_rew.lateral_error_reward(env)
-        assert abs(r_lat[0].item()) < 1e-6, f"Left inward apex should have 0 penalty, got {r_lat[0]}"
-        assert abs(r_lat[1].item()) < 1e-6, f"Right inward apex should have 0 penalty, got {r_lat[1]}"
+        assert abs(r_lat[0].item()) < 1e-6, (
+            f"Left inward apex should have 0 penalty, got {r_lat[0]}"
+        )
+        assert abs(r_lat[1].item()) < 1e-6, (
+            f"Right inward apex should have 0 penalty, got {r_lat[1]}"
+        )
         assert math.isclose(r_lat[2].item(), -0.025, abs_tol=1e-5), (
             f"Right outward drift should be penalized -0.025, got {r_lat[2]}"
         )
@@ -430,11 +442,13 @@ def test_gate3_vectorized_road_manager_and_token_bound_mdp_rewards():
         env.common_step_counter += 1
 
         term_exit = mdp_term.white_line_contact(env)
-        assert bool(term_exit[1].item()) is False, "Straight Eastbound exit at X=-1.50 should NOT terminate!"
-        assert bool(term_exit[2].item()) is False, "Right Southbound exit at (-5.00, -8.20) should NOT terminate!"
-        assert torch.equal(
-            env.extras["track_dir"], torch.ones(3, dtype=torch.float32)
+        assert bool(term_exit[1].item()) is False, (
+            "Straight Eastbound exit at X=-1.50 should NOT terminate!"
         )
+        assert bool(term_exit[2].item()) is False, (
+            "Right Southbound exit at (-5.00, -8.20) should NOT terminate!"
+        )
+        assert torch.equal(env.extras["track_dir"], torch.ones(3, dtype=torch.float32))
 
         # 6. Adversarial Wrong-Branch Cliff Termination:
         # Place ALL 3 agents (Left=-1.0, Straight=0.0, Right=+1.0) at (-1.50, -7.10) past the eastern cliff.
@@ -462,7 +476,9 @@ def test_gate3_vectorized_road_manager_and_token_bound_mdp_rewards():
         rm_rand = RoadManager(num_envs=120, num_agents=1, device="cpu")
         rm_rand.set_randomization(True, allowed_tokens=[-1.0, 0.0, 1.0])
         unique_tokens = set(rm_rand.mission_tokens[:, 0].tolist())
-        assert unique_tokens == {-1.0, 0.0, 1.0}, f"Expected all 3 tokens sampled, got {unique_tokens}"
+        assert unique_tokens == {-1.0, 0.0, 1.0}, (
+            f"Expected all 3 tokens sampled, got {unique_tokens}"
+        )
     finally:
         rm.set_randomization(False)
         tm.reset_indices()
@@ -537,9 +553,9 @@ def test_gate3_four_phase_lifecycle_and_partial_reset_zero_progress_spike():
         _ = mdp_term.white_line_contact(env)
         r_wp_post_reset = mdp_rew.waypoint_progress_reward(env)
 
-        assert torch.allclose(
-            r_wp_post_reset, torch.zeros(3)
-        ), f"Expected 0.0 progress on stationary step after reset, got {r_wp_post_reset}"
+        assert torch.allclose(r_wp_post_reset, torch.zeros(3)), (
+            f"Expected 0.0 progress on stationary step after reset, got {r_wp_post_reset}"
+        )
     finally:
         rm.set_randomization(False)
         tm.reset_indices()

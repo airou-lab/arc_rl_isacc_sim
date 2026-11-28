@@ -9,14 +9,12 @@ try:
     from mdp.track_topology import (
         DEFAULT_LOOKAHEAD_DISTANCE,
         DEFAULT_SECTOR_WEIGHTS,
-        SECTOR_DEFS,
         SECTOR_DESCRIPTIONS,
     )
 except ImportError:
     from arcproLab.mdp.track_topology import (
         DEFAULT_LOOKAHEAD_DISTANCE,
         DEFAULT_SECTOR_WEIGHTS,
-        SECTOR_DEFS,
         SECTOR_DESCRIPTIONS,
     )
 
@@ -109,4 +107,3 @@ import sys as _sys  # noqa: E402
 
 _sys.modules.setdefault("mdp.curriculum_config", _sys.modules[__name__])
 _sys.modules.setdefault("arcproLab.mdp.curriculum_config", _sys.modules[__name__])
-

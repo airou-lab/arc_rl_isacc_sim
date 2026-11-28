@@ -3,31 +3,39 @@ from __future__ import annotations
 import os
 from typing import Any
 
+import skrl
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from packaging import version
-import skrl
 from skrl.models.torch import DeterministicMixin, GaussianMixin, Model
 from torchvision.models import ResNet18_Weights, resnet18
 
 try:
     from mdp.track_topology import (
-        TELEMETRY_DIM,
-        TELEMETRY_MIRROR_SIGNS,
         ACTION_MIRROR_SIGNS,
         ACTOR_MASKED_TELEMETRY_INDICES,
+        CRITIC_TRAFFIC_DIM,
+        CRITIC_TRAFFIC_MIRROR_SIGNS,
+        DEPTH_BINS_DIM,
+        TELEMETRY_DIM,
+        TELEMETRY_MIRROR_SIGNS,
     )
 except ImportError:
     try:
         from arcproLab.mdp.track_topology import (
-            TELEMETRY_DIM,
-            TELEMETRY_MIRROR_SIGNS,
             ACTION_MIRROR_SIGNS,
             ACTOR_MASKED_TELEMETRY_INDICES,
+            CRITIC_TRAFFIC_DIM,
+            CRITIC_TRAFFIC_MIRROR_SIGNS,
+            DEPTH_BINS_DIM,
+            TELEMETRY_DIM,
+            TELEMETRY_MIRROR_SIGNS,
         )
     except ImportError:
         TELEMETRY_DIM = 12
+        DEPTH_BINS_DIM = 32
+        CRITIC_TRAFFIC_DIM = 6
         TELEMETRY_MIRROR_SIGNS = (
             -1.0,
             1.0,
@@ -42,10 +50,13 @@ except ImportError:
             -1.0,
             1.0,
         )
+        CRITIC_TRAFFIC_MIRROR_SIGNS = (1.0, 1.0, 1.0, 1.0, 1.0, -1.0)
         ACTION_MIRROR_SIGNS = (-1.0, 1.0)
         ACTOR_MASKED_TELEMETRY_INDICES = (5, 6, 8, 9, 11)
 
-_SKRL_V2 = version.parse(getattr(skrl, "__version__", "1.0.0")) >= version.parse("2.0.0")
+_SKRL_V2 = version.parse(getattr(skrl, "__version__", "1.0.0")) >= version.parse(
+    "2.0.0"
+)
 
 # Ensure skrl.agents.torch.ppo exposes PPO_DEFAULT_CONFIG even under skrl >= 2.0
 try:
@@ -185,21 +196,19 @@ def preprocess_camera_tensor(
         )
         return (img - mean) / std
     elif mode == "yuv":
-        yuv_mat = torch.tensor(
-            BT601_YUV_MATRIX, device=img.device, dtype=img.dtype
-        )
+        yuv_mat = torch.tensor(BT601_YUV_MATRIX, device=img.device, dtype=img.dtype)
         yuv = torch.einsum("cd,bdhw->bchw", yuv_mat, img)
         mean = torch.tensor(YUV_MEAN, device=img.device, dtype=img.dtype).view(
             1, 3, 1, 1
         )
-        std = torch.tensor(YUV_STD, device=img.device, dtype=img.dtype).view(
-            1, 3, 1, 1
-        )
+        std = torch.tensor(YUV_STD, device=img.device, dtype=img.dtype).view(1, 3, 1, 1)
         return (yuv - mean) / std
     elif mode == "raw":
         return img
     else:
-        raise ValueError(f"Unsupported vision_mode '{vision_mode}'. Expected 'rgb' or 'yuv'.")
+        raise ValueError(
+            f"Unsupported vision_mode '{vision_mode}'. Expected 'rgb' or 'yuv'."
+        )
 
 
 def synthesize_road_image(
@@ -264,14 +273,8 @@ def synthesize_road_image(
     line_half_width = 0.025 + 0.035 * t
 
     # Smooth antialiased line masks
-    left_mask = (
-        is_road
-        * torch.sigmoid((line_half_width - (x - x_left).abs()) * 80.0)
-    )
-    right_mask = (
-        is_road
-        * torch.sigmoid((line_half_width - (x - x_right).abs()) * 80.0)
-    )
+    left_mask = is_road * torch.sigmoid((line_half_width - (x - x_left).abs()) * 80.0)
+    right_mask = is_road * torch.sigmoid((line_half_width - (x - x_right).abs()) * 80.0)
 
     white_rgb = torch.tensor([0.92, 0.92, 0.92], device=dev, dtype=torch.float32).view(
         1, 3, 1, 1
@@ -359,6 +362,7 @@ class ARCProActor(GaussianMixin, Model):
         reduction: str = "sum",
         equivariant: bool = True,
         vision_mode: str = "rgb",
+        depth_bins: int | None = None,
     ):
         Model.__init__(
             self,
@@ -382,6 +386,17 @@ class ARCProActor(GaussianMixin, Model):
         self.num_visual_features = 25088  # 512 channels x 7 x 7 spatial grid
         self.num_telemetry = TELEMETRY_DIM
         self.num_keypoints = 32
+        if depth_bins is None:
+            obs_shape = getattr(observation_space, "shape", None)
+            obs_dim = int(obs_shape[0]) if obs_shape and len(obs_shape) == 1 else 0
+            inferred = (
+                obs_dim - (self.num_visual_features + self.num_telemetry)
+                if obs_dim > self.num_visual_features + self.num_telemetry
+                else 0
+            )
+            self.depth_bins = max(0, inferred)
+        else:
+            self.depth_bins = max(0, int(depth_bins))
 
         self._log_std_mid = -0.75
         self._log_std_half_span = 1.25
@@ -392,10 +407,10 @@ class ARCProActor(GaussianMixin, Model):
         self.spatial_softmax = SpatialSoftmax2d(height=7, width=7, temperature=1.0)
         self.relu = nn.ReLU()
 
-        # 2. Compact Policy Control Head (64 keypoint coords + 12 onboard telemetry = 76 dims)
-        # Drops actor trainable parameters from 453,282 -> 21,474 (-95%) for hyper-fast sample-efficient learning
+        # 2. Compact Policy Control Head (64 keypoint coords + 12 onboard telemetry [+ 32 M007 depth bins])
+        head_in_dim = self.num_keypoints * 2 + self.num_telemetry + self.depth_bins
         self.policy_head = nn.Sequential(
-            nn.Linear(self.num_keypoints * 2 + self.num_telemetry, 64),
+            nn.Linear(head_in_dim, 64),
             nn.ReLU(),
             nn.Linear(64, self.num_actions),
         )
@@ -439,6 +454,44 @@ class ARCProActor(GaussianMixin, Model):
 
     def set_mode(self, mode: str) -> None:
         self.train(mode == "train")
+
+    def _load_from_state_dict(
+        self,
+        state_dict: dict[str, Any],
+        prefix: str,
+        local_metadata: dict[str, Any],
+        strict: bool,
+        missing_keys: list[str],
+        unexpected_keys: list[str],
+        error_msgs: list[str],
+    ) -> None:
+        """Support zero-shock warm-start from M006 (76-dim) checkpoints into M007 (108-dim) depth Actor."""
+        w_key = f"{prefix}policy_head.0.weight"
+        base_in = self.num_keypoints * 2 + self.num_telemetry
+        target_in = base_in + self.depth_bins
+        if (
+            self.depth_bins > 0
+            and w_key in state_dict
+            and state_dict[w_key].ndim == 2
+            and state_dict[w_key].shape
+            == (self.policy_head[0].weight.shape[0], base_in)
+            and self.policy_head[0].weight.shape[1] == target_in
+        ):
+            src_w = state_dict[w_key]
+            padded = torch.zeros(
+                (src_w.shape[0], target_in), device=src_w.device, dtype=src_w.dtype
+            )
+            padded[:, :base_in].copy_(src_w)
+            state_dict[w_key] = padded
+        super()._load_from_state_dict(
+            state_dict,
+            prefix,
+            local_metadata,
+            strict,
+            missing_keys,
+            unexpected_keys,
+            error_msgs,
+        )
 
     @property
     def resnet_backbone(self) -> nn.Sequential:
@@ -487,9 +540,7 @@ class ARCProActor(GaussianMixin, Model):
     ) -> torch.Tensor:
         """Equivariant keypoint extraction from (B, 512, 7, 7) ResNet feature map."""
         if self.equivariant:
-            map_pair = torch.cat(
-                [visual_map, torch.flip(visual_map, dims=[-1])], dim=0
-            )
+            map_pair = torch.cat([visual_map, torch.flip(visual_map, dims=[-1])], dim=0)
             v_pair = self.relu(self.spatial_conv(map_pair))
             f_pair = self.spatial_softmax(v_pair)
             f_pos, f_neg = f_pair.chunk(2, dim=0)
@@ -533,8 +584,26 @@ class ARCProActor(GaussianMixin, Model):
             telemetry[:, idx] = 0.0
         return telemetry
 
+    def _resolve_depth_bins(
+        self,
+        depth_bins: torch.Tensor | None,
+        batch_size: int,
+        device: torch.device,
+        dtype: torch.dtype,
+    ) -> torch.Tensor | None:
+        if self.depth_bins <= 0:
+            return None
+        if depth_bins is None:
+            return torch.zeros(
+                (batch_size, self.depth_bins), device=device, dtype=dtype
+            )
+        return depth_bins.to(device=device, dtype=dtype)[:, : self.depth_bins]
+
     def _forward_equivariant_head(
-        self, k: torch.Tensor, tel_masked: torch.Tensor
+        self,
+        k: torch.Tensor,
+        tel_masked: torch.Tensor,
+        depth_bins: torch.Tensor | None = None,
     ) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         parity = self.spatial_parity.to(device=k.device, dtype=k.dtype)
         tel_signs = self.telemetry_mirror_signs.to(
@@ -542,10 +611,20 @@ class ARCProActor(GaussianMixin, Model):
         )
         act_signs = self.action_mirror_signs.to(device=k.device, dtype=k.dtype)
 
-        feat_pos = torch.cat([k, tel_masked], dim=-1)
+        depth = self._resolve_depth_bins(depth_bins, k.shape[0], k.device, k.dtype)
+        if depth is not None:
+            feat_pos = torch.cat([k, tel_masked, depth], dim=-1)
+        else:
+            feat_pos = torch.cat([k, tel_masked], dim=-1)
         raw_pos = self.policy_head(feat_pos)
         if self.equivariant:
-            feat_neg = torch.cat([parity * k, tel_signs * tel_masked], dim=-1)
+            if depth is not None:
+                depth_mir = torch.flip(depth, dims=[-1])
+                feat_neg = torch.cat(
+                    [parity * k, tel_signs * tel_masked, depth_mir], dim=-1
+                )
+            else:
+                feat_neg = torch.cat([parity * k, tel_signs * tel_masked], dim=-1)
             raw_neg = self.policy_head(feat_neg)
             pre_act = 0.5 * (raw_pos + act_signs * raw_neg)
         else:
@@ -557,6 +636,7 @@ class ARCProActor(GaussianMixin, Model):
         self,
         obs_or_img: torch.Tensor,
         telemetry: torch.Tensor | None = None,
+        depth_bins: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Return unsymmetrized raw policy_head(feat_pos) logits for auxiliary mirror regularization."""
         if telemetry is not None:
@@ -565,41 +645,66 @@ class ARCProActor(GaussianMixin, Model):
             else:
                 k = self.G(obs_or_img)
             tel_masked = self._mask_actor_telemetry(telemetry)
-        elif obs_or_img.dim() == 2 and obs_or_img.shape[1] >= self.num_visual_features + self.num_telemetry:
+        elif (
+            obs_or_img.dim() == 2
+            and obs_or_img.shape[1] >= self.num_visual_features + self.num_telemetry
+        ):
             visual_map = obs_or_img[:, : self.num_visual_features].view(-1, 512, 7, 7)
             k = self._extract_keypoints_from_feature_map(visual_map)
+            tel_end = self.num_visual_features + self.num_telemetry
             tel_masked = self._mask_actor_telemetry(
-                obs_or_img[
-                    :,
-                    self.num_visual_features : self.num_visual_features
-                    + self.num_telemetry,
-                ]
+                obs_or_img[:, self.num_visual_features : tel_end]
             )
-        elif obs_or_img.dim() == 2 and obs_or_img.shape[1] == self.num_keypoints * 2 + self.num_telemetry:
+            if (
+                depth_bins is None
+                and self.depth_bins > 0
+                and obs_or_img.shape[1] >= tel_end + self.depth_bins
+            ):
+                depth_bins = obs_or_img[:, tel_end : tel_end + self.depth_bins]
+        elif (
+            obs_or_img.dim() == 2
+            and obs_or_img.shape[1] >= self.num_keypoints * 2 + self.num_telemetry
+        ):
             k = obs_or_img[:, : self.num_keypoints * 2]
+            tel_end = self.num_keypoints * 2 + self.num_telemetry
             tel_masked = self._mask_actor_telemetry(
-                obs_or_img[:, self.num_keypoints * 2 :]
+                obs_or_img[:, self.num_keypoints * 2 : tel_end]
             )
+            if (
+                depth_bins is None
+                and self.depth_bins > 0
+                and obs_or_img.shape[1] >= tel_end + self.depth_bins
+            ):
+                depth_bins = obs_or_img[:, tel_end : tel_end + self.depth_bins]
         else:
             raise ValueError(
                 f"Cannot extract raw_policy_logits from shape {tuple(obs_or_img.shape)} without telemetry."
             )
-        feat_pos = torch.cat([k, tel_masked], dim=-1)
+        depth = self._resolve_depth_bins(depth_bins, k.shape[0], k.device, k.dtype)
+        feat_pos = (
+            torch.cat([k, tel_masked, depth], dim=-1)
+            if depth is not None
+            else torch.cat([k, tel_masked], dim=-1)
+        )
         return self.policy_head(feat_pos)
 
     def forward_from_image(
-        self, img: torch.Tensor, telemetry: torch.Tensor
+        self,
+        img: torch.Tensor,
+        telemetry: torch.Tensor,
+        depth_bins: torch.Tensor | None = None,
     ) -> torch.Tensor:
         """Evaluate equivariant actor action mean directly from (B, 3, 224, 224) image and (B, 12) telemetry."""
         k = self._extract_keypoints_from_image(img)
         tel_masked = self._mask_actor_telemetry(telemetry)
-        action_mean, _, _ = self._forward_equivariant_head(k, tel_masked)
+        action_mean, _, _ = self._forward_equivariant_head(k, tel_masked, depth_bins)
         return action_mean
 
     def compute(self, inputs: dict[str, Any], role: str = ""):
         obs = inputs.get("states", None)
         if obs is None:
             obs = inputs.get("observations", None)
+        depth_in = inputs.get("depth_bins", None)
 
         log_std = self.get_log_std(role=role)
         extra_outputs: dict[str, Any] = {"log_std": log_std}
@@ -608,7 +713,7 @@ class ARCProActor(GaussianMixin, Model):
             k = self._extract_keypoints_from_image(inputs["rgb"])
             tel_masked = self._mask_actor_telemetry(inputs["telemetry"])
             action_mean, raw_pos, raw_neg = self._forward_equivariant_head(
-                k, tel_masked
+                k, tel_masked, depth_in
             )
             extra_outputs["raw_logits"] = raw_pos
             extra_outputs["raw_logits_mirror"] = raw_neg
@@ -624,7 +729,7 @@ class ARCProActor(GaussianMixin, Model):
             )
             tel_masked = self._mask_actor_telemetry(tel_raw)
             action_mean, raw_pos, raw_neg = self._forward_equivariant_head(
-                k, tel_masked
+                k, tel_masked, depth_in
             )
             extra_outputs["raw_logits"] = raw_pos
             extra_outputs["raw_logits_mirror"] = raw_neg
@@ -634,38 +739,48 @@ class ARCProActor(GaussianMixin, Model):
             and obs.shape[1] >= self.num_visual_features + self.num_telemetry
         ):
             visual_flat = obs[:, : self.num_visual_features]
+            tel_end = self.num_visual_features + self.num_telemetry
             telemetry = self._mask_actor_telemetry(
-                obs[
-                    :,
-                    self.num_visual_features : self.num_visual_features
-                    + self.num_telemetry,
-                ]
+                obs[:, self.num_visual_features : tel_end]
             )
+            if (
+                depth_in is None
+                and self.depth_bins > 0
+                and obs.shape[1] >= tel_end + self.depth_bins
+            ):
+                depth_in = obs[:, tel_end : tel_end + self.depth_bins]
             # 2D Spatial Keypoint Processing: (B, 512, 7, 7) -> (B, 32, 7, 7) -> (B, 64)
             visual_map = visual_flat.view(-1, 512, 7, 7)
             coords = self._extract_keypoints_from_feature_map(visual_map)
             action_mean, raw_pos, raw_neg = self._forward_equivariant_head(
-                coords, telemetry
+                coords, telemetry, depth_in
             )
             extra_outputs["raw_logits"] = raw_pos
             extra_outputs["raw_logits_mirror"] = raw_neg
         elif (
             obs is not None
             and obs.dim() == 2
-            and obs.shape[1] == self.num_keypoints * 2 + self.num_telemetry
+            and obs.shape[1] >= self.num_keypoints * 2 + self.num_telemetry
         ):
             coords = obs[:, : self.num_keypoints * 2]
-            telemetry = self._mask_actor_telemetry(obs[:, self.num_keypoints * 2 :])
+            tel_end = self.num_keypoints * 2 + self.num_telemetry
+            telemetry = self._mask_actor_telemetry(
+                obs[:, self.num_keypoints * 2 : tel_end]
+            )
+            if (
+                depth_in is None
+                and self.depth_bins > 0
+                and obs.shape[1] >= tel_end + self.depth_bins
+            ):
+                depth_in = obs[:, tel_end : tel_end + self.depth_bins]
             action_mean, raw_pos, raw_neg = self._forward_equivariant_head(
-                coords, telemetry
+                coords, telemetry, depth_in
             )
             extra_outputs["raw_logits"] = raw_pos
             extra_outputs["raw_logits_mirror"] = raw_neg
         else:
             batch_sz = obs.shape[0] if obs is not None else 1
-            action_mean = torch.zeros(
-                (batch_sz, self.num_actions), device=self.device
-            )
+            action_mean = torch.zeros((batch_sz, self.num_actions), device=self.device)
 
         return action_mean, log_std, extra_outputs
 
@@ -685,16 +800,19 @@ class ARCProActor(GaussianMixin, Model):
             actions = torch.clamp(
                 actions, min=self._clip_actions_min, max=self._clip_actions_max
             )
-        elif getattr(self, "_g_clip_actions", False) and getattr(
-            self, "_g_min_actions", None
-        ) is not None:
+        elif (
+            getattr(self, "_g_clip_actions", False)
+            and getattr(self, "_g_min_actions", None) is not None
+        ):
             actions = torch.clamp(
                 actions, min=self._g_min_actions, max=self._g_max_actions
             )
 
         taken_actions = inputs.get("taken_actions", actions)
         log_prob = dist.log_prob(taken_actions)
-        reduction = getattr(self, "_reduction", getattr(self, "_g_reduction", torch.sum))
+        reduction = getattr(
+            self, "_reduction", getattr(self, "_g_reduction", torch.sum)
+        )
         if reduction is not None:
             log_prob = reduction(log_prob, dim=-1)
         if log_prob.dim() != actions.dim():
@@ -708,7 +826,12 @@ class ARCProActor(GaussianMixin, Model):
 
 class ARCProCritic(DeterministicMixin, Model):
     def __init__(
-        self, observation_space, action_space, device, clip_actions: bool = False
+        self,
+        observation_space,
+        action_space,
+        device,
+        clip_actions: bool = False,
+        telemetry_dim: int | None = None,
     ):
         Model.__init__(
             self,
@@ -718,24 +841,35 @@ class ARCProCritic(DeterministicMixin, Model):
         )
         DeterministicMixin.__init__(self, clip_actions=clip_actions)
 
-        # Privileged Critic Head (Takes 12 ground-truth telemetry features for stable value estimation)
+        if telemetry_dim is None:
+            obs_shape = getattr(observation_space, "shape", None)
+            obs_dim = int(obs_shape[0]) if obs_shape and len(obs_shape) == 1 else 0
+            if obs_dim == TELEMETRY_DIM + CRITIC_TRAFFIC_DIM:
+                self.telemetry_dim = obs_dim
+            else:
+                self.telemetry_dim = TELEMETRY_DIM
+        else:
+            self.telemetry_dim = int(telemetry_dim)
+        self.num_visual_features = 25088
+
+        # Privileged Critic Head (12D base telemetry, or 18D when M007 Phase 03 traffic slots enabled)
         self.critic_head = nn.Sequential(
-            nn.Linear(TELEMETRY_DIM, 256),
+            nn.Linear(self.telemetry_dim, 256),
             nn.ReLU(),
             nn.Linear(256, 256),
             nn.ReLU(),
             nn.Linear(256, 1),
         )
 
-        # Running standard scaler buffers for 12D telemetry vector (persisted in checkpoints; legacy dicts may omit them)
+        # Running standard scaler buffers (persisted in checkpoints; legacy dicts may omit them)
         self.register_buffer(
             "obs_running_mean",
-            torch.zeros(TELEMETRY_DIM, dtype=torch.float32, device=self.device),
+            torch.zeros(self.telemetry_dim, dtype=torch.float32, device=self.device),
             persistent=True,
         )
         self.register_buffer(
             "obs_running_var",
-            torch.ones(TELEMETRY_DIM, dtype=torch.float32, device=self.device),
+            torch.ones(self.telemetry_dim, dtype=torch.float32, device=self.device),
             persistent=True,
         )
         self.register_buffer(
@@ -743,30 +877,41 @@ class ARCProCritic(DeterministicMixin, Model):
             torch.tensor(1.0, dtype=torch.float32, device=self.device),
             persistent=True,
         )
+        mirror_signs_list = list(TELEMETRY_MIRROR_SIGNS)
+        min_var_list = [
+            0.25,
+            1.0,
+            1.0,
+            1e-4,
+            1e-4,
+            1e-4,
+            1e-4,
+            1e-4,
+            1e-4,
+            1e-4,
+            1e-4,
+            1e-4,
+        ]
+        if self.telemetry_dim > TELEMETRY_DIM:
+            extra = self.telemetry_dim - TELEMETRY_DIM
+            traffic_signs = list(CRITIC_TRAFFIC_MIRROR_SIGNS)
+            while len(traffic_signs) < extra:
+                traffic_signs.append(1.0)
+            mirror_signs_list.extend(traffic_signs[:extra])
+            min_var_list.extend([0.25] * extra)
         self.register_buffer(
             "telemetry_mirror_signs",
             torch.tensor(
-                TELEMETRY_MIRROR_SIGNS, dtype=torch.float32, device=self.device
+                mirror_signs_list[: self.telemetry_dim],
+                dtype=torch.float32,
+                device=self.device,
             ),
             persistent=False,
         )
         self.register_buffer(
             "_min_obs_var",
             torch.tensor(
-                [
-                    0.25,
-                    1.0,
-                    1.0,
-                    1e-4,
-                    1e-4,
-                    1e-4,
-                    1e-4,
-                    1e-4,
-                    1e-4,
-                    1e-4,
-                    1e-4,
-                    1e-4,
-                ],
+                min_var_list[: self.telemetry_dim],
                 dtype=torch.float32,
                 device=self.device,
             ),
@@ -796,13 +941,47 @@ class ARCProCritic(DeterministicMixin, Model):
         unexpected_keys: list[str],
         error_msgs: list[str],
     ) -> None:
-        """Preserve default running telemetry stats when loading legacy checkpoints without them,
-        and zero untrained Kaiming weights on newly activated curriculum slots (go_signal, goal_dist)
-        whose running variance previously collapsed to <= 1.5e-4.
+        """Preserve default running stats on legacy checkpoints, zero-pad 12D->18D traffic warm-starts,
+        and zero untrained Kaiming weights on collapsed curriculum slots (go_signal, goal_dist).
         """
+        w_key = f"{prefix}critic_head.0.weight"
+        mean_key = f"{prefix}obs_running_mean"
+        var_key = f"{prefix}obs_running_var"
+        if (
+            self.telemetry_dim > TELEMETRY_DIM
+            and w_key in state_dict
+            and state_dict[w_key].ndim == 2
+            and state_dict[w_key].shape[1] == TELEMETRY_DIM
+            and self.critic_head[0].weight.shape[1] == self.telemetry_dim
+        ):
+            src_w = state_dict[w_key]
+            padded_w = torch.zeros(
+                (src_w.shape[0], self.telemetry_dim),
+                device=src_w.device,
+                dtype=src_w.dtype,
+            )
+            padded_w[:, :TELEMETRY_DIM].copy_(src_w)
+            state_dict[w_key] = padded_w
+            if mean_key in state_dict and state_dict[mean_key].numel() == TELEMETRY_DIM:
+                padded_m = torch.zeros(
+                    self.telemetry_dim,
+                    device=state_dict[mean_key].device,
+                    dtype=state_dict[mean_key].dtype,
+                )
+                padded_m[:TELEMETRY_DIM].copy_(state_dict[mean_key])
+                state_dict[mean_key] = padded_m
+            if var_key in state_dict and state_dict[var_key].numel() == TELEMETRY_DIM:
+                padded_v = torch.ones(
+                    self.telemetry_dim,
+                    device=state_dict[var_key].device,
+                    dtype=state_dict[var_key].dtype,
+                )
+                padded_v[:TELEMETRY_DIM].copy_(state_dict[var_key])
+                state_dict[var_key] = padded_v
+
         legacy_stat_defaults = {
-            f"{prefix}obs_running_mean": (self.obs_running_mean, 0.0),
-            f"{prefix}obs_running_var": (self.obs_running_var, 1.0),
+            mean_key: (self.obs_running_mean, 0.0),
+            var_key: (self.obs_running_var, 1.0),
             f"{prefix}obs_count": (self.obs_count, 1.0),
         }
         missing_stat_keys = [
@@ -827,7 +1006,6 @@ class ARCProCritic(DeterministicMixin, Model):
                 for key in missing_stat_keys:
                     buf, fill_val = legacy_stat_defaults[key]
                     buf.fill_(fill_val)
-        w_key = f"{prefix}critic_head.0.weight"
         with torch.no_grad():
             for slot in (1, 2):
                 if (
@@ -854,8 +1032,27 @@ class ARCProCritic(DeterministicMixin, Model):
             else:
                 vec = next(iter(state.values()))
         else:
-            if state.shape[1] > TELEMETRY_DIM:
-                vec = state[:, -TELEMETRY_DIM:]
+            d = state.shape[1]
+            if d == self.telemetry_dim:
+                vec = state
+            elif d >= self.num_visual_features + TELEMETRY_DIM:
+                # Explicitly slice [25088 : 25088 + 12] so trailing M007 depth bins
+                # at [25100:25132] NEVER corrupt Critic telemetry!
+                base_12 = state[
+                    :,
+                    self.num_visual_features : self.num_visual_features + TELEMETRY_DIM,
+                ]
+                if self.telemetry_dim > TELEMETRY_DIM:
+                    pad = torch.zeros(
+                        (state.shape[0], self.telemetry_dim - TELEMETRY_DIM),
+                        device=state.device,
+                        dtype=state.dtype,
+                    )
+                    vec = torch.cat([base_12, pad], dim=-1)
+                else:
+                    vec = base_12
+            elif d > self.telemetry_dim:
+                vec = state[:, -self.telemetry_dim :]
             else:
                 vec = state
         return vec
@@ -873,7 +1070,7 @@ class ARCProCritic(DeterministicMixin, Model):
     def _canonicalize_telemetry(self, vec: torch.Tensor) -> torch.Tensor:
         """Compress odometer slot 11 and canonicalize Right-turn states (turn_token > 0) into the Left-turn mirror frame."""
         out = self.transform_telemetry(vec)
-        if out.shape[-1] >= TELEMETRY_DIM:
+        if out.shape[-1] >= self.telemetry_dim:
             tel_signs = self.telemetry_mirror_signs.to(
                 device=out.device, dtype=out.dtype
             )
@@ -930,9 +1127,10 @@ class ARCProCritic(DeterministicMixin, Model):
             actions = torch.clamp(
                 actions, min=self._clip_actions_min, max=self._clip_actions_max
             )
-        elif getattr(self, "_d_clip_actions", False) and getattr(
-            self, "_d_min_actions", None
-        ) is not None:
+        elif (
+            getattr(self, "_d_clip_actions", False)
+            and getattr(self, "_d_min_actions", None) is not None
+        ):
             actions = torch.clamp(
                 actions, min=self._d_min_actions, max=self._d_max_actions
             )

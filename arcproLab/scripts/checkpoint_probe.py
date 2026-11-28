@@ -89,7 +89,11 @@ def evaluate_checkpoint(
     if isinstance(ckpt, dict):
         if "policy" in ckpt:
             sd = ckpt["policy"]
-        elif "models" in ckpt and isinstance(ckpt["models"], dict) and "policy" in ckpt["models"]:
+        elif (
+            "models" in ckpt
+            and isinstance(ckpt["models"], dict)
+            and "policy" in ckpt["models"]
+        ):
             sd = ckpt["models"]["policy"]
         else:
             sd = ckpt
@@ -105,7 +109,17 @@ def evaluate_checkpoint(
     else:
         sd = ckpt
 
-    obs_space = gym.spaces.Box(low=-float("inf"), high=float("inf"), shape=(25100,))
+    ckpt_head_w = sd.get("policy_head.0.weight") if isinstance(sd, dict) else None
+    inferred_depth_bins = (
+        max(0, int(ckpt_head_w.shape[1]) - (64 + TELEMETRY_DIM))
+        if isinstance(ckpt_head_w, torch.Tensor) and ckpt_head_w.ndim == 2
+        else 0
+    )
+    obs_space = gym.spaces.Box(
+        low=-float("inf"),
+        high=float("inf"),
+        shape=(25088 + TELEMETRY_DIM + inferred_depth_bins,),
+    )
     act_space = gym.spaces.Box(low=-1.0, high=1.0, shape=(2,))
 
     actor = ARCProActor(
@@ -114,6 +128,7 @@ def evaluate_checkpoint(
         device="cpu",
         equivariant=True,
         vision_mode=vision_mode,
+        depth_bins=inferred_depth_bins,
     )
     actor.load_state_dict(sd, strict=False)
     actor.eval()
@@ -122,7 +137,9 @@ def evaluate_checkpoint(
     log_std = actor.get_log_std()
     std = torch.exp(log_std).cpu().numpy()
 
-    def _eval_actor_scene(scenario: str, tel: torch.Tensor, use_equiv_head: bool) -> torch.Tensor:
+    def _eval_actor_scene(
+        scenario: str, tel: torch.Tensor, use_equiv_head: bool
+    ) -> torch.Tensor:
         img = _get_cached_road_image(scenario, vision_mode)
         tel_masked = actor._mask_actor_telemetry(tel)
         if use_equiv_head:
@@ -132,7 +149,7 @@ def evaluate_checkpoint(
             # Extract keypoints from real synthesized road image via G(I), then evaluate raw policy_head
             actor.equivariant = True
             k = actor.G(img)
-            raw_logits = actor.policy_head(torch.cat([k, tel_masked], dim=-1))
+            raw_logits = actor.raw_policy_logits(k, tel_masked)
             act = torch.tanh(raw_logits)
         return act.squeeze(0)
 
@@ -230,22 +247,58 @@ def evaluate_checkpoint(
         "mirror_equivariance_error": round(max_equiv_err, 6),
         "is_neutral": abs(bias) <= 0.02,
         "is_braking_in_turn": pre_brake < -0.30,
+        "depth_bins": int(inferred_depth_bins),
     }
 
     if critic_sd is not None:
+        critic_w = (
+            critic_sd.get("critic_head.0.weight")
+            if isinstance(critic_sd, dict)
+            else None
+        )
+        inferred_critic_dim = (
+            int(critic_w.shape[1])
+            if isinstance(critic_w, torch.Tensor) and critic_w.ndim == 2
+            else TELEMETRY_DIM
+        )
+        critic_obs_space = gym.spaces.Box(
+            low=-float("inf"),
+            high=float("inf"),
+            shape=(inferred_critic_dim,),
+        )
         critic = ARCProCritic(
-            observation_space=obs_space,
+            observation_space=critic_obs_space,
             action_space=act_space,
             device="cpu",
+            telemetry_dim=inferred_critic_dim,
         )
         critic.load_state_dict(critic_sd, strict=False)
         critic.eval()
-        v_left = float(critic.compute({"states": tel_corner})[0].item())
-        v_right = float(critic.compute({"states": tel_corner * tel_signs})[0].item())
-        v_go = float(critic.compute({"states": tel_neutral})[0].item())
-        v_stop = float(critic.compute({"states": tel_stop})[0].item())
+
+        def _pad_critic_tel(t12: torch.Tensor) -> torch.Tensor:
+            if inferred_critic_dim <= TELEMETRY_DIM:
+                return t12
+            pad = torch.zeros(
+                (t12.shape[0], inferred_critic_dim - TELEMETRY_DIM),
+                dtype=t12.dtype,
+                device=t12.device,
+            )
+            # Clear-road defaults for traffic slot 1 (d_gap_lead_norm = 1.0)
+            if pad.shape[1] >= 2:
+                pad[:, 1] = 1.0
+            return torch.cat([t12, pad], dim=-1)
+
+        c_corner = _pad_critic_tel(tel_corner)
+        c_neutral = _pad_critic_tel(tel_neutral)
+        c_stop = _pad_critic_tel(tel_stop)
+        c_signs = critic.telemetry_mirror_signs.to(dtype=c_corner.dtype)
+        v_left = float(critic.compute({"states": c_corner})[0].item())
+        v_right = float(critic.compute({"states": c_corner * c_signs})[0].item())
+        v_go = float(critic.compute({"states": c_neutral})[0].item())
+        v_stop = float(critic.compute({"states": c_stop})[0].item())
         result.update(
             {
+                "critic_telemetry_dim": int(inferred_critic_dim),
                 "critic_v_left": round(v_left, 4),
                 "critic_v_right": round(v_right, 4),
                 "critic_lr_diff": round(abs(v_left - v_right), 6),
@@ -258,7 +311,9 @@ def evaluate_checkpoint(
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="ARCPro Real-Image Checkpoint Weight Probe")
+    parser = argparse.ArgumentParser(
+        description="ARCPro Real-Image Checkpoint Weight Probe"
+    )
     parser.add_argument("checkpoint", type=str, help="Path to agent_*.pt")
     parser.add_argument("--json", action="store_true", help="Output raw JSON")
     parser.add_argument(
@@ -337,9 +392,7 @@ def main() -> None:
             f"V_R={metrics['critic_v_right']:+.4f} (|Δ|={metrics['critic_lr_diff']:.6f}), "
             f"V_Go={metrics['critic_v_go']:+.4f}, V_Stop={metrics['critic_v_stop']:+.4f}"
         )
-    print(
-        f"  Mirror Equiv Error:     {metrics['mirror_equiv_err']:.6f}"
-    )
+    print(f"  Mirror Equiv Error:     {metrics['mirror_equiv_err']:.6f}")
     print(
         f"  Exploration Noise:      Steer σ={metrics['sigma_steer']:.4f}, Throt σ={metrics['sigma_throt']:.4f}"
     )

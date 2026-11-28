@@ -4,15 +4,14 @@
 # SPDX-License-Identifier: BSD-3-Clause
 
 import os
+from typing import Optional, Tuple
+
 import torch
 
 try:
     from mdp.track_topology import (
         in_any_corner,
         in_bend_turn,
-        in_c1_turn,
-        in_c2_turn,
-        in_c4_turn,
         in_junction_18_box,
         in_junction_55_box,
         in_multi_branch_intersection,
@@ -21,9 +20,6 @@ except ImportError:
     from arcproLab.mdp.track_topology import (
         in_any_corner,
         in_bend_turn,
-        in_c1_turn,
-        in_c2_turn,
-        in_c4_turn,
         in_junction_18_box,
         in_junction_55_box,
         in_multi_branch_intersection,
@@ -105,15 +101,11 @@ class RoadManager:
         self.junction_completions = torch.zeros(
             num_envs, device=self.device, dtype=torch.long
         )
-        self.fsm_state = torch.zeros(
-            num_envs, device=self.device, dtype=torch.long
-        )
+        self.fsm_state = torch.zeros(num_envs, device=self.device, dtype=torch.long)
         self.exit_correct = torch.zeros(
             num_envs, device=self.device, dtype=torch.float32
         )
-        self.just_exited = torch.zeros(
-            num_envs, device=self.device, dtype=torch.bool
-        )
+        self.just_exited = torch.zeros(num_envs, device=self.device, dtype=torch.bool)
         self._in_inter_prev = torch.zeros(
             num_envs, device=self.device, dtype=torch.bool
         )
@@ -299,7 +291,9 @@ class RoadManager:
             self.current_edge_ids = e_t.clone()
             self.mission_tokens = m_t.clone()
             self.active_branch_ids = b_t.clone()
-            self.active_route_ids = (self.current_edge_ids * 3 + self.active_branch_ids).clone()
+            self.active_route_ids = (
+                self.current_edge_ids * 3 + self.active_branch_ids
+            ).clone()
         else:
             self.current_edge_ids[env_ids] = (
                 e_t[env_ids] if e_t.shape[0] == self.num_envs else e_t
@@ -345,7 +339,9 @@ class RoadManager:
                 )
                 self._branch_latched[:] = True
                 if self.graph_mode:
-                    self.active_route_ids = self.current_edge_ids * 3 + self.active_branch_ids
+                    self.active_route_ids = (
+                        self.current_edge_ids * 3 + self.active_branch_ids
+                    )
         else:
             if t_tensor.shape[0] == self.num_envs:
                 self.mission_tokens[env_ids] = t_tensor[env_ids]
@@ -364,18 +360,25 @@ class RoadManager:
 
     def is_multi_branch_active(self) -> bool:
         """Return True if multi-branch intersection routing or turn-token randomization is enabled."""
-        env_flag = os.environ.get("ARCPRO_RANDOMIZE_TURN_TOKENS", "0").strip() in (
-            "1",
-            "true",
-            "True",
-        ) or os.environ.get("ARCPRO_MULTI_BRANCH", "0").strip() in (
-            "1",
-            "true",
-            "True",
-        ) or os.environ.get("ARCPRO_THREE_LOOP_GRAPH", "0").strip() in (
-            "1",
-            "true",
-            "True",
+        env_flag = (
+            os.environ.get("ARCPRO_RANDOMIZE_TURN_TOKENS", "0").strip()
+            in (
+                "1",
+                "true",
+                "True",
+            )
+            or os.environ.get("ARCPRO_MULTI_BRANCH", "0").strip()
+            in (
+                "1",
+                "true",
+                "True",
+            )
+            or os.environ.get("ARCPRO_THREE_LOOP_GRAPH", "0").strip()
+            in (
+                "1",
+                "true",
+                "True",
+            )
         )
         return bool(
             self.multi_branch_enabled
@@ -634,9 +637,7 @@ class RoadManager:
                     (self.num_envs, self.num_agents), device=self.device
                 )
                 is_turning = in_any_corner(local_pos[:, 0:1], local_pos[:, 1:2])
-                tokens = torch.where(
-                    is_turning, torch.full_like(tokens, -1.0), tokens
-                )
+                tokens = torch.where(is_turning, torch.full_like(tokens, -1.0), tokens)
                 self.turn_tokens = tokens
                 self.active_branch_ids[:] = 0
                 self.just_exited[:] = False
@@ -700,6 +701,138 @@ class RoadManager:
 
         self.go_signals[:] = 1.0
 
+    def reset_multi_agent(
+        self,
+        env_ids: Optional[torch.Tensor],
+        spawn_edge_ids_en: torch.Tensor,
+        mission_tokens_en: Optional[torch.Tensor] = None,
+    ) -> None:
+        """Vectorized `(num_envs, num_agents)` reset for M007/M008 multi-agent 3-loop routing."""
+        E, N = self.num_envs, self.num_agents
+        if not hasattr(self, "agent_edge_ids") or self.agent_edge_ids.shape != (E, N):
+            self.agent_edge_ids = torch.zeros((E, N), dtype=torch.long, device=self.device)
+            self.agent_branch_ids = torch.zeros((E, N), dtype=torch.long, device=self.device)
+            self.agent_route_ids = torch.zeros((E, N), dtype=torch.long, device=self.device)
+            self.agent_junction_completions = torch.zeros(
+                (E, N), dtype=torch.long, device=self.device
+            )
+            self.agent_just_exited = torch.zeros(
+                (E, N), dtype=torch.bool, device=self.device
+            )
+        ids = (
+            torch.arange(E, device=self.device, dtype=torch.long)
+            if env_ids is None
+            else env_ids.to(device=self.device, dtype=torch.long).view(-1)
+        )
+        se = spawn_edge_ids_en.to(device=self.device, dtype=torch.long).clamp(0, 7)
+        self.agent_edge_ids[ids] = se[ids] if se.shape[0] == E else se
+        if mission_tokens_en is not None:
+            mt = mission_tokens_en.to(device=self.device, dtype=torch.float32)
+            self.mission_tokens[ids] = mt[ids] if mt.shape[0] == E else mt
+        else:
+            idx = torch.randint(
+                0, self.allowed_tokens.numel(), (ids.numel(), N), device=self.device
+            )
+            self.mission_tokens[ids] = self.allowed_tokens[idx]
+        self.agent_branch_ids[ids] = self._tokens_to_branch_ids(
+            self.mission_tokens[ids].reshape(-1)
+        ).view(-1, N)
+        self.agent_route_ids[ids] = (
+            self.agent_edge_ids[ids] * 3 + self.agent_branch_ids[ids]
+        )
+        self.agent_junction_completions[ids] = 0
+        self.agent_just_exited[ids] = False
+        self.turn_tokens[ids] = 0.0
+        self.go_signals[ids] = 1.0
+        if N == 1:
+            self.current_edge_ids[ids] = self.agent_edge_ids[ids, 0]
+            self.active_branch_ids[ids] = self.agent_branch_ids[ids, 0]
+            self.active_route_ids[ids] = self.agent_route_ids[ids, 0]
+            self.junction_completions[ids] = 0
+            self.just_exited[ids] = False
+
+    def update_multi_agent(
+        self,
+        local_pos_en2: torch.Tensor,
+        wp_idx_en: torch.Tensor,
+        go_signals_en: Optional[torch.Tensor] = None,
+    ) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
+        """Vectorized `(num_envs, num_agents)` 3-loop graph FSM step for M007/M008 MARL.
+
+        Returns `(turn_tokens_en, agent_route_ids_en, agent_just_exited_en)`.
+        """
+        try:
+            from mdp.track_graph import load_three_loop_graph
+        except ImportError:
+            from arcproLab.mdp.track_graph import load_three_loop_graph
+
+        E, N = self.num_envs, self.num_agents
+        if not hasattr(self, "agent_edge_ids") or self.agent_edge_ids.shape != (E, N):
+            self.reset_multi_agent(
+                None, torch.zeros((E, N), dtype=torch.long, device=self.device)
+            )
+
+        graph = load_three_loop_graph(device=self.device)
+        pos_f = local_pos_en2.to(device=self.device, dtype=torch.float32).view(E, N, 2)
+        wp_f = wp_idx_en.to(device=self.device, dtype=torch.long).view(E, N)
+        rids = self.agent_route_ids.clamp(0, graph.route_waypoints.shape[0] - 1)
+
+        handoff_thresh = graph.route_handoff_idx[rids]
+        r_max = graph.route_lengths[rids] - 1
+        safe_wp = torch.minimum(torch.clamp(wp_f, min=0), r_max)
+        closest = graph.route_waypoints[rids, safe_wp]  # (E, N, 3)
+        delta_xy = pos_f - closest[..., :2]
+        wp_yaw = closest[..., 2]
+        lat_err = delta_xy[..., 0] * torch.sin(wp_yaw) - delta_xy[..., 1] * torch.cos(
+            wp_yaw
+        )
+        handoff = (wp_f >= handoff_thresh) & (lat_err.abs() <= 0.25)
+
+        if bool(handoff.any().item()):
+            next_e = graph.route_next_edge[rids]
+            self.agent_edge_ids = torch.where(handoff, next_e, self.agent_edge_ids)
+            self.agent_junction_completions = (
+                self.agent_junction_completions + handoff.long()
+            )
+            rand_idx = torch.randint(
+                0, self.allowed_tokens.numel(), (E, N), device=self.device
+            )
+            fresh_tok = self.allowed_tokens[rand_idx]
+            self.mission_tokens = torch.where(handoff, fresh_tok, self.mission_tokens)
+            self.agent_branch_ids = self._tokens_to_branch_ids(
+                self.mission_tokens.reshape(-1)
+            ).view(E, N)
+            self.agent_route_ids = self.agent_edge_ids * 3 + self.agent_branch_ids
+        self.agent_just_exited = handoff
+
+        rids_now = self.agent_route_ids.clamp(0, graph.route_waypoints.shape[0] - 1)
+        edge_end = graph.route_edge_end_idx[rids_now]
+        conn_end = graph.route_connector_end_idx[rids_now]
+        is_right = self.agent_branch_ids == 2
+        if go_signals_en is not None:
+            is_red = go_signals_en.to(device=self.device, dtype=torch.float32).view(E, N) <= 0.5
+            self.go_signals = go_signals_en.to(device=self.device, dtype=torch.float32).view(E, N)
+        else:
+            is_red = torch.zeros((E, N), dtype=torch.bool, device=self.device)
+        pre_lead = torch.where(
+            is_right | is_red, torch.full_like(edge_end, 65), torch.full_like(edge_end, 45)
+        )
+        in_cmd = (
+            (~handoff)
+            & (wp_f >= (edge_end - pre_lead))
+            & (wp_f <= (conn_end + 15))
+        )
+        self.turn_tokens = torch.where(
+            in_cmd, self.mission_tokens, torch.zeros_like(self.mission_tokens)
+        )
+        if N == 1:
+            self.current_edge_ids = self.agent_edge_ids[:, 0]
+            self.active_branch_ids = self.agent_branch_ids[:, 0]
+            self.active_route_ids = self.agent_route_ids[:, 0]
+            self.junction_completions = self.agent_junction_completions[:, 0]
+            self.just_exited = self.agent_just_exited[:, 0]
+        return self.turn_tokens, self.agent_route_ids, self.agent_just_exited
+
     def get_nav_commands(self):
         """Returns (turn_tokens, go_signals) as tensors of shape (B, N)."""
         return self.turn_tokens, self.go_signals
@@ -724,4 +857,3 @@ import sys as _sys  # noqa: E402
 
 _sys.modules.setdefault("mdp.road_manager", _sys.modules[__name__])
 _sys.modules.setdefault("arcproLab.mdp.road_manager", _sys.modules[__name__])
-

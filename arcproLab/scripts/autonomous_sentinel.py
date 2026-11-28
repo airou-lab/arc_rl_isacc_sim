@@ -60,7 +60,7 @@ class AutonomousSentinel:
         return False
 
     def _build_start_cmd(self, resume_ckpt: str = "") -> List[str]:
-        """Build start_tmux_training.sh restart command preserving M006 multi-branch, go-signal & warm-start flags."""
+        """Build start_tmux_training.sh restart command preserving M006/M007 flags."""
         cmd = ["bash", START_SCRIPT]
         if self._is_multi_branch_mode():
             allowed = os.environ.get("ARCPRO_ALLOWED_TOKENS", "-1.0,0.0,1.0").strip()
@@ -73,6 +73,21 @@ class AutonomousSentinel:
             "yes",
         ):
             cmd.append("--enable_go_signal")
+        if os.environ.get("ARCPRO_INTERSECTION_SERVER", "0").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+        ):
+            cmd.append("--intersection_server")
+        if os.environ.get("ARCPRO_ENABLE_DEPTH", "0").strip().lower() in (
+            "1",
+            "true",
+            "yes",
+        ):
+            cmd.append("--enable_depth")
+        traffic_stage = os.environ.get("ARCPRO_TRAFFIC_STAGE", "0").strip()
+        if traffic_stage in ("1", "2", "3"):
+            cmd.extend(["--traffic_stage", traffic_stage])
         reset_log_std = os.environ.get("ARCPRO_RESET_LOG_STD", "").strip()
         if reset_log_std:
             cmd.extend(["--reset_log_std", reset_log_std])
@@ -313,14 +328,10 @@ class AutonomousSentinel:
             restart_cmd = self._build_start_cmd()
         elif "CRAWLING" in f_up:
             if self._is_multi_branch_mode():
-                summary = (
-                    "Crawling detected in multi-branch mode: restarting training cleanly"
-                )
+                summary = "Crawling detected in multi-branch mode: restarting training cleanly"
             else:
                 w = [0.30, 0.20, 0.20, 0.20, 0.10]
-                summary = (
-                    "Rebalanced sector_weights=[0.30, 0.20, 0.20, 0.20, 0.10] and lookahead_distance=1.2"
-                )
+                summary = "Rebalanced sector_weights=[0.30, 0.20, 0.20, 0.20, 0.10] and lookahead_distance=1.2"
                 touched.append(su.CURRICULUM_CFG_PATH)
                 self._apply_curriculum_stage(
                     {"sector_weights": w, "lookahead_distance": 1.2}

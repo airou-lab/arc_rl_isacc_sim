@@ -66,27 +66,24 @@
 
 ---
 
-## Milestone M007: Multi-Robot Fleet Interaction & Forward Obstacle Detection / Avoidance *(UPCOMING)*
-**Objective:** Introduce dynamic opponent vehicles into the simulation and equip the policy with low-latency obstacle avoidance and adaptive braking using RealSense depth.
+## Milestone M007: Multi-Robot Fleet Interaction & Forward Obstacle Detection / Avoidance *(IMPLEMENTED & CPU-VERIFIED — OPT-IN READY)*
+**Objective:** Introduce dynamic opponent vehicles into the simulation and equip the policy with low-latency obstacle avoidance and adaptive braking using a sensor-agnostic 32-bin forward corridor (`Spec: .planning/phases/M007-SPEC.md`). Defaults (`ARCPRO_ENABLE_DEPTH=0`, `ARCPRO_TRAFFIC_STAGE=0`) remain 100% bit-exact with M005/M006.
 
-- [ ] **Phase 1: 32-Bin Depth Corridor Slicing (1D Virtual Range Scan)**
-  - Add `distance_to_image_plane` render buffer to `tiled_camera` in `ARCProSceneCfg`.
-  - Implement zero-overhead horizontal min-pooling across chassis height rows (rows 90–130), downsampled into 32 angular distance bins ($\theta \in [-45^\circ, +45^\circ]$).
-  - Expand `ARCProActor` control head input (`64 keypoints + 12 telemetry + 32 depth bins = 108 dims`).
-- [ ] **Phase 2: Multi-Vehicle Scene Instantiation & Traffic Opponents**
-  - Instantiate multi-vehicle environments in Isaac Sim (`{ENV_REGEX_NS}/LeadCar` or opponent policies).
-  - Configure dynamic behaviors: slow cruising lead cars, stopped obstacles, and opposing traffic in intersection conflict zones.
-- [ ] **Phase 3: Headway & Time-to-Collision (TTC) MDP Reward Shaping**
-  - In `arcproLab/mdp/rewards.py`, add exponential proximity penalty for tailgating ($d_{\text{lead}} < 1.2\text{m}$):
-    $$r_{\text{tailgate}} = -w_{\text{ttc}} \cdot \exp\left(-\frac{d_{\text{lead}}}{0.5}\right)$$
-  - Add pre-braking incentive when $d_{\text{lead}} < 1.0\text{m}$.
-  - Inter-chassis collision termination penalty ($-400.0$) when $d_{\text{inter-car}} < 0.35\text{m}$.
-- [ ] **Phase 4: Sensor-Agnostic Abstraction & High-Speed Hardware Bridge**
-  - Standardize the 32-bin range topic (`/arcpro/perception/range_scan_32`) for physical robot deployment.
-  - Establish plug-and-play driver support for:
-    1. RealSense D435i / D455 hardware stereo depth topic (`/camera/camera/depth/image_rect_raw`).
-    2. Automotive mmWave radar (TI IWR6843) with direct Doppler velocity ($v_{\text{rel}}$) per bin.
-    3. Dual MIPI CSI-2 global-shutter cameras (120–240 FPS, <2ms DMA latency directly to Jetson GPU).
+- [x] **Phase 1: 32-Bin Geometry-Aware Depth Corridor & Equivariant `76 -> 108` Policy (`tests/test_m007_depth_corridor.py`)**
+  - Added opt-in `distance_to_image_plane` render buffer to `tiled_camera` in `ARCProSceneCfg` (`ARCPRO_ENABLE_DEPTH=1`, `do_array_copy=False`).
+  - Implemented pure-CPU/PyTorch `arcproLab/mdp/depth_corridor.py` with symmetric `[-42°, +42°]` ROI `[72:128, 45:179]`, chassis-frame unprojection + vertical slope filter (`dz > tan(45°)|dx| + 0.008 m`, rejecting flat road & `±26.7°` `OUTER` ramps), 2nd-order-statistic pooling, shifted-exponential proximity `[0, 1]`, and training-only RealSense DR.
+  - Expanded `ARCProActor` (`76 -> 108` zero-shock warm-start + exact `torch.flip` equivariance), fixed `ARCProCritic` & `telemetry_ppo.py` telemetry slicing (`25088:25100`), and wired `SKRLFlattenWrapper` 2-slot ping-pong (`25132` dims).
+- [x] **Phase 2: Multi-Vehicle Kinematic Traffic, 3D Track Graph & `RoadManager(N)` MARL Bridge (`tests/test_m007_traffic_and_rewards.py`)**
+  - Authored single-body kinematic USD proxy `arcproLab/assets/robot/F1Tenth_Opponent.usda` (`K <= 3` `RigidObjectCfg` slots, 500 Hz `decimation=10` substep pose interpolation via `actions.py`).
+  - Upgraded `track_graph.py` (`GRAPH_CACHE_VERSION = 2`) with 3D `route_z`, smoothed `route_pitch`, and `sample_route_pose_3d()`.
+  - Built pure-CPU `arcproLab/mdp/traffic_manager.py` (`ARCPRO_TRAFFIC_STAGE=0..3`: static hazard, IDM lead, perpendicular `J55`/`J18` cross-traffic via `IntersectionAdapter.step_multi_agent()`, oncoming-lane vehicle, stall watchdog) and `RoadManager.reset_multi_agent()` / `update_multi_agent()`.
+- [x] **Phase 3: RSS/TTC/PBRS Reward Shaping, Stagnation Freeze & `18D` Critic (`tests/test_m007_traffic_and_rewards.py`)**
+  - Added Frenet forward-corridor gating (rejecting adjacent-lane oncoming cars at `0.41 m`), exact 2D OBB SAT `inter_car_collision` termination, `holding_legally` stagnation freeze, lead-adaptive `v_lead_cap` / yielding-stop hold, and Bellman-safe `headway_rss_penalty`, `ttc_safety_penalty`, `headway_pbrs_shaping`.
+  - Extended `get_critic_state_vector()` & `ARCProCritic` (`12D -> 18D` zero-shock warm-start) and wired `--enable_depth` / `--traffic_stage` across `start_tmux_training.sh`, `train_skrl.py`, `play_skrl.py`, `autonomous_sentinel.py`, and `checkpoint_probe.py`.
+- [x] **Phase 4: Isolated Sensor-Agnostic Hardware Bridge (`arcpro_perception_bridge/`, `tests/test_m007_hardware_bridge.py`)**
+  - Standardized `/arcpro/perception/range_scan_32` (`msg/RangeScan32.msg`, `SensorDataQoS`, `100 ms` staleness watchdog, RViz2 `LaserScan` companion) with zero edits to `arcproLab/policy_stack/`.
+  - Implemented plug-and-play adapters for Intel RealSense D435i/D455 (with Temporal MinZ Latch), TI IWR6843 (`60–64 GHz`) / IWR1843 (`77 GHz`) mmWave Radar (angular splatting, `100 ms` tracklets, Doppler late-fusion `SENSOR_FUSED`), and Dual MIPI CSI-2 NVMM/NITROS stereo.
+- [ ] **Phase 5 (GPU Bake & Headless Audit Gate):** Run RTX 3060 VRAM/throughput benchmark + Stage A/B/C closed-loop headless traffic compliance audit after user authorizes training transition.
 
 ---
 
