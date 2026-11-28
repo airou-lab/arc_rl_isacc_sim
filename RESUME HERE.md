@@ -2,11 +2,11 @@
 
 ## Active Execution State
 - **MILESTONE**: M007: Multi-Robot Fleet Interaction & Forward Obstacle Detection / Avoidance
-- **Phase**: Phase 05: Live 48-Env Stage A + Phase 3 Bake (Phases 01-04 Implemented & CPU-Verified)
-- **Task**: Stage A (--phase3 --enable_depth --traffic_stage 1) warm-started from M006 agent_1025000.pt (Step 306,000+, Len 8,660 / max 9,000, Rew 76,813, VRAM 6.1 GB / 12 GB; 99/99 pytest -m cpu passing)
-- **Next Todo**: 1) Verify checkpoint_probe on agent_300000.pt (mu_stop_throt = -0.9990, delta_stop_throt = -1.4108, straight_token_span = +0.0472); 2) Run 24-route Phase 03 + Stage A compliance audit on agent_300000.pt / best_agent.pt; 3) Promote to Stage B (--traffic_stage 2, moving IDM lead cars) and Stage C (--traffic_stage 3, fleet + J55/J18 cross-traffic) once user approves transition.
-- **Checkpoint Timestamp**: 2026-11-28T13:51:50.000000-06:00
-- **Git Commit**: 6d1fc9af12c6a47a16f5cfa2c3006a8f7c5e2d63
+- **Phase**: Phase 05: Live 48-Env Stage B Dynamic IDM Lead Car Following Bake
+- **Task**: Stage B (--phase3 --enable_depth --traffic_stage 2) resumed from agent_300000.pt with --reset_log_std -0.5 (rollout active at Step 300,000+, 99/99 pytest -m cpu passing)
+- **Next Todo**: 1) Monitor live Stage B training in logs/ppo_skrl_rollback_clean-baseline_m007_traffic/ until agent_325000.pt..agent_350000.pt save; 2) CPU-probe headway pacing, IDM brake reaction, and RSS/TTC safety metrics; 3) Promote to Stage C (--traffic_stage 3, fleet + J55/J18 cross-traffic) once Stage B headway following stabilizes.
+- **Checkpoint Timestamp**: 2026-11-28T14:20:30.000000-06:00
+- **Git Commit**: 671081b5c46445f1b14249a5b3ee0bca41961556
 
 ## Persistent State Data Sources
 - **Turn Actions Database**: `.cs/cs_turns.db`
