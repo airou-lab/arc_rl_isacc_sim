@@ -6,7 +6,7 @@
 - **Task**: Stage A (--phase3 --enable_depth --traffic_stage 1) warm-started from M006 agent_1025000.pt (Step 4,600+, Len 865 / max 4,084, Rew 4,865 / max 31,125, VRAM 6.7 GB / 12 GB; 99/99 pytest -m cpu passing)
 - **Next Todo**: 1) Monitor live tmux training in logs/ppo_skrl_rollback_clean-baseline_m007_traffic/ until agent_25000.pt..agent_75000.pt save; 2) CPU-probe equivariance & red-light braking (checkpoint_probe.py --equivariant) and run calibrated 24-route Phase 03 + Stage A headless compliance check; 3) Promote to Stage B (--traffic_stage 2, moving IDM lead cars) and Stage C (--traffic_stage 3, fleet + J55/J18 cross-traffic) once Stage A converges; 4) Commit uncommitted M007 Phases 01-04 + Phase 03 auditor calibration changes upon explicit user approval (never modify arcproLab/policy_stack/ submodule or kill tmux training without approval).
 - **Checkpoint Timestamp**: 2026-11-27T18:53:23.560142+00:00Z
-- **Git Commit**: 9efaba3eae4bb55804ad0867a6bb8455aa44ba9e
+- **Git Commit**: bf26c35d00b76f6f84604549496ac463bca50742
 
 ## Persistent State Data Sources
 - **Turn Actions Database**: `.cs/cs_turns.db`
