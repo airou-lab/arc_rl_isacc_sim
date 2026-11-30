@@ -2,11 +2,11 @@
 
 ## Active Execution State
 - **MILESTONE**: M007: Multi-Robot Fleet Interaction & Forward Obstacle Detection / Avoidance
-- **Phase**: Phase 05: Live 48-Env Stage B Dynamic IDM Lead Car Following Bake
-- **Task**: Stage B (--phase3 --enable_depth --traffic_stage 2) resumed from agent_300000.pt with --reset_log_std -0.5 (rollout active at Step 300,000+, 99/99 pytest -m cpu passing)
-- **Next Todo**: 1) Monitor live Stage B training in logs/ppo_skrl_rollback_clean-baseline_m007_traffic/ until agent_325000.pt..agent_350000.pt save; 2) CPU-probe headway pacing, IDM brake reaction, and RSS/TTC safety metrics; 3) Promote to Stage C (--traffic_stage 3, fleet + J55/J18 cross-traffic) once Stage B headway following stabilizes.
-- **Checkpoint Timestamp**: 2026-11-28T14:20:30.000000-06:00
-- **Git Commit**: 671081b5c46445f1b14249a5b3ee0bca41961556
+- **Phase**: Phase 05: Live 48-Env Stage C Fleet & Cross-Traffic Bake (Step 827,000+ / 39.7M Transitions)
+- **Task**: Stage C (`--phase3 --enable_depth --traffic_stage 3`) running continuously for 23.3h; 12 checkpoints saved (`agent_575000.pt` to `agent_825000.pt` + `best_agent.pt`); top candidate `agent_800000.pt` verified via CPU probe (mu_neutral_steer: +0.0118, mu_corner_steer: -0.1667/+0.1667, mu_stop_throt: -0.9999, mirror_equiv_err: 0.0, 99/99 pytest -m cpu passing).
+- **Next Todo**: 1) Run headless 24-route compliance auditor or headed playback on `agent_800000.pt` to verify zero inter-car collisions & intersection yielding; 2) Wrap up M007 specification and roadmap documentation; 3) Promote to Milestone M008 (Asymmetric MARL with DirectMARLEnv + MAPPO).
+- **Checkpoint Timestamp**: 2026-11-30T11:55:00.000000-06:00
+- **Git Commit**: 3fec9a29a1f5926c483a90833a693c0420786cf8
 
 ## Persistent State Data Sources
 - **Turn Actions Database**: `.cs/cs_turns.db`
