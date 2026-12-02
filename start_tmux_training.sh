@@ -20,6 +20,7 @@ ENABLE_GO_SIGNAL="${ARCPRO_ENABLE_GO_SIGNAL:-0}"
 INTERSECTION_SERVER="${ARCPRO_INTERSECTION_SERVER:-0}"
 ENABLE_DEPTH="${ARCPRO_ENABLE_DEPTH:-0}"
 TRAFFIC_STAGE="${ARCPRO_TRAFFIC_STAGE:-0}"
+RESET_DEPTH_WEIGHTS=0
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -64,6 +65,10 @@ while [ $# -gt 0 ]; do
                 echo "Error: --reset_log_std requires a numeric value (e.g. -0.5)." >&2
                 exit 1
             fi
+            ;;
+        --reset_depth_weights|--reset-depth-weights)
+            RESET_DEPTH_WEIGHTS=1
+            shift
             ;;
         --go_signal|--go-signal|--enable_go_signal|--enable-go-signal|--phase2|--phase-2)
             ENABLE_GO_SIGNAL=1
@@ -236,6 +241,9 @@ elif [ -n "$LATEST_CKPT" ]; then
 fi
 if [ -n "$RESET_LOG_STD" ]; then
     TRAIN_FLAGS="$TRAIN_FLAGS --reset_log_std $RESET_LOG_STD"
+fi
+if [ "$RESET_DEPTH_WEIGHTS" = "1" ]; then
+    TRAIN_FLAGS="$TRAIN_FLAGS --reset_depth_weights"
 fi
 
 # Pane 0: Start the actual training, pipe output to tee so it logs AND shows on screen

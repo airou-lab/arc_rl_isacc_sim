@@ -86,4 +86,15 @@
   1. Added `episode_timeout()` in `arcproLab/mdp/terminations.py` wired as `time_out = DoneTerm(func=mdp_done.episode_timeout, time_out=True)` in `TerminationCfg` (zero crash penalty since `termination_penalty` reads `reset_terminated`, and GAE bootstraps `next_val` on `truncated=True`).
   2. Hosted the pure-CPU dual-intersection (`J55` + `J18`, 8-edge RHD, 288-entry conflict matrix) arbiter, `effective_speed` `v = 0` clamp, zombie-free `clear_agent()` lifecycle, and optional `LoopbackTcpTransport` inside `arcproLab/mdp/intersection_adapter.py` with zero edits to the `arcproLab/policy_stack/` submodule.
 
+### Issue 126: M007 96% Lead-Car Spawn Starvation, Inverted Depth-Obstacle Throttle & Unwired `_opp_go_signals`
+- **Root Cause (3 compounding Stage A/B/C bugs caught by `m007_traffic_auditor.py` & `checkpoint_probe.py`):**
+  1. `MULTI_BRANCH_SPAWN_SPECS` (`track_graph.py`) spawned Ego `3.00 m` before `edge_end_m` on `96%` of episodes, while `traffic_manager.py:_try_place()` clamped `s_clamped <= edge_end_m - 1.25` (`1.75 m` ahead) and rejected `< 1.80 m`, silently suppressing `slot 0` (Stage A static hazard & Stage B/C IDM lead car) on `96%` of all training episodes.
+  2. Because `slot 0` almost never spawned, `32`-bin depth inputs only activated on adjacent-lane oncoming cars and distant track props during fast cruising, causing PPO to learn **positive throttle (`+0.28..+0.997`, `delta_depth_throt = +0.15..+1.04`)** on `0.35 m` frontal obstacles across every checkpoint from `200k` to `1.35M` (`7/24` rear-end OBB collisions in Pass 2).
+  3. `traffic_manager.py:705` read `env.extras["_opp_go_signals"]`, but `track_topology.py` never invoked `IntersectionAdapter.step_multi_agent()` to populate it (and `step_multi_agent` only tracked `idx < num_agents`), allowing perpendicular `slot 1` cross-traffic to run red lights at `J55`/`J18` (`4` OBB T-bones in Pass 1).
+- **Fix:**
+  1. When `traffic_stage > 0`, `events.py` samples `55%` long traffic-corridor spawns (`8–28 m` runway on `EAST`/`WEST`/`OUTER`) alongside `45%` `3.0 m` approach runways; `traffic_manager.py` relaxes the clamp to `edge_end_m - 1.00` (keeping `>= 1.80 m` safe gap) and mixes `35%` `ROLE_STATIC` hazards + `65%` slow `ROLE_LEAD_IDM` cars in Stage 3.
+  2. Added per-`agent_id` `_agent_active_junction` tracking in `IntersectionAdapter.step_multi_agent()`, `TrafficManager.build_opponent_intersection_states()`, and live `_opp_go_signals` arbitration in `track_topology.py:compute_step_road_state()`.
+  3. Added one-shot `--reset_depth_weights` in `train_skrl.py` / `start_tmux_training.sh` (zero-reinitializing `policy_head.0.weight[:, 76:108]` cleanly on warm-start) and depth-obstacle telemetry in `checkpoint_probe.py`.
+
+
 

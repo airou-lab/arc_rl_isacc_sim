@@ -942,6 +942,41 @@ def compute_step_road_state(
                                 )
                 if step_counter is not None:
                     env.extras["_traffic_updated_step"] = step_counter
+
+                # Issue 126 Fix: Wire live IntersectionAdapter.step_multi_agent() into _opp_go_signals
+                # so physical Stage 3 cross-traffic obeys J55/J18 stop bars instead of running red lights.
+                if traffic_stage >= 3:
+                    opp_go_mat = torch.ones(
+                        (num_envs, tr_mgr.max_opponents),
+                        device=device,
+                        dtype=torch.float32,
+                    )
+                    try:
+                        try:
+                            from mdp.go_signal_manager import get_go_signal_manager as _get_gsm
+                        except ImportError:
+                            from arcproLab.mdp.go_signal_manager import (
+                                get_go_signal_manager as _get_gsm,
+                            )
+
+                        _gsm = _get_gsm(num_envs=num_envs, device=device)
+                        if (
+                            _gsm.is_enabled()
+                            and _gsm.is_server_mode()
+                            and getattr(_gsm, "adapter", None) is not None
+                        ):
+                            _adp = _gsm.adapter
+                            for _ei in range(num_envs):
+                                if not bool(tr_mgr.active[_ei].any().item()):
+                                    continue
+                                opp_sts, slot_meta = tr_mgr.build_opponent_intersection_states(_ei)
+                                go_map = _adp.step_multi_agent(_ei, opp_sts)
+                                for _k, _aid, _can_hold in slot_meta:
+                                    if _can_hold and float(go_map.get(_aid, 1.0)) <= 0.5:
+                                        opp_go_mat[_ei, _k] = 0.0
+                    except Exception:
+                        pass
+                    env.extras["_opp_go_signals"] = opp_go_mat
             else:
                 for k_m in list(traffic_metrics.keys()):
                     if k_m in env.extras:

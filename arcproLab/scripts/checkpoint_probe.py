@@ -250,6 +250,22 @@ def evaluate_checkpoint(
         "depth_bins": int(inferred_depth_bins),
     }
 
+    if inferred_depth_bins > 0:
+        depth_obs = torch.zeros((1, inferred_depth_bins), dtype=torch.float32)
+        c_lo = max(0, inferred_depth_bins // 2 - 3)
+        c_hi = min(inferred_depth_bins, inferred_depth_bins // 2 + 3)
+        depth_obs[:, c_lo:c_hi] = 0.85  # ~0.35m bumper obstacle straight ahead
+        img_neut = _get_cached_road_image(neutral_scenario, vision_mode)
+        tel_m = actor._mask_actor_telemetry(tel_neutral)
+        actor.equivariant = bool(equivariant)
+        act_d_obs = actor.forward_from_image(img_neut, tel_m, depth_bins=depth_obs).squeeze(0)
+        d_throt = float(act_d_obs[1].item())
+        w_depth = actor.policy_head[0].weight[:, 76 : 76 + inferred_depth_bins]
+        result["mu_depth_obs_steer"] = round(float(act_d_obs[0].item()), 4)
+        result["mu_depth_obs_throt"] = round(d_throt, 4)
+        result["delta_depth_throt"] = round(d_throt - neutral_throt, 4)
+        result["depth_weight_l2"] = round(float(w_depth.norm().item()), 4)
+
     if critic_sd is not None:
         critic_w = (
             critic_sd.get("critic_head.0.weight")

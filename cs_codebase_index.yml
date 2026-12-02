@@ -1,11 +1,11 @@
 # ClearSet Codebase Map & RAG Query Guide
 clearset_version: '1.0'
 database: '.cs/cs_codebase.db'
-last_updated: '2026-11-28T00:31:39.989810+00:00Z'
-git_commit: '9efaba3eae4bb55804ad0867a6bb8455aa44ba9e'
+last_updated: '2026-12-02T18:24:26.581698+00:00Z'
+git_commit: '61f8d9530bb99c554783345bcb790cba05759479'
 stats:
-  total_indexed_files: 194
-  total_symbols: 1203
+  total_indexed_files: 196
+  total_symbols: 1223
 
 domain_tags:
   api:
@@ -15,18 +15,18 @@ domain_tags:
   config:
     category: 'config'
     matching_entities: 11
-    sample_targets: ["arcproLab/arcpro_env_cfg.py", "arcproLab/mdp/curriculum_config.py", "arcproLab/policy_stack/agent/agent_env_wrapper.py", "arcproLab/policy_stack/agent/config.py", "arcproLab/policy_stack/tests/mock_env_utils.py"]
+    sample_targets: ["arcproLab/policy_stack/agent/agent_env_wrapper.py", "arcproLab/policy_stack/agent/config.py", "arcproLab/policy_stack/tests/mock_env_utils.py", "arcproLab/policy_stack/envs/registry.py", "arcproLab/policy_stack/envs/__init__.py"]
   database:
     category: 'layer'
     matching_entities: 3
-    sample_targets: ["arcproLab/agents/skrl_models.py", "arcproLab/policy_stack/baselines/dave2/model.py", "arcproLab/scripts/init_gsd_db.py"]
+    sample_targets: ["arcproLab/policy_stack/baselines/dave2/model.py", "arcproLab/scripts/init_gsd_db.py", "arcproLab/agents/skrl_models.py"]
   robotics:
     category: 'domain'
     matching_entities: 4
-    sample_targets: ["arcpro_perception_bridge/ros2_node.py", "arcproLab/arcpro_robot_cfg.py", "arcproLab/scripts/test_intersection_crossing.py", "arcproLab/scripts/list_robot_joints.py"]
+    sample_targets: ["arcproLab/arcpro_robot_cfg.py", "arcproLab/scripts/test_intersection_crossing.py", "arcproLab/scripts/list_robot_joints.py", "arcpro_perception_bridge/ros2_node.py"]
   testing:
     category: 'layer'
-    matching_entities: 58
+    matching_entities: 59
     sample_targets: ["pytest.ini", "arcproLab/test_rewards.py", "arcproLab/policy_stack/pytest.ini", "arcproLab/policy_stack/tests/mock_env_utils.py", "arcproLab/policy_stack/tests/test_intersection_worker.py"]
 
 query_templates:

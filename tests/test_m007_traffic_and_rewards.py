@@ -645,3 +645,90 @@ def test_telemetry_ppo_25132d_obs_and_18d_critic_states_end_to_end_update():
     agent._update(timestep=rollouts - 1, timesteps=rollouts)
     # Running mean slot 12 must have moved cleanly toward 0.77 (proving real 18D critic_states ingestion!)
     assert float(critic.obs_running_mean[12].item()) > 0.50
+
+
+def test_issue126_slot0_spawns_on_3m_approaches_and_stage3_static_mix():
+    """Regression test (Issue 126): slot 0 must NOT starve on 3.0m approach runways and Stage 3 mixes static+IDM."""
+    torch.manual_seed(42)
+    graph = load_three_loop_graph(device="cpu")
+    ds = float(graph.ds)
+    E = 32
+    tm = TrafficManager(num_envs=E, max_opponents=3, stage=3, device="cpu", graph=graph)
+    ego_edges = torch.tensor([e % 8 for e in range(E)], dtype=torch.long)
+    # Place ALL 32 envs at canonical 3.00m approach distance before edge_end_m
+    ego_s = torch.tensor(
+        [
+            float(graph.route_edge_end_idx[int(e) * 3].item()) * ds - 3.00
+            for e in ego_edges.tolist()
+        ],
+        dtype=torch.float32,
+    )
+    ego_pos, _, _ = sample_route_pose_3d(graph, ego_edges * 3 + 1, ego_s)
+    tm.reset(None, ego_edges, ego_s, ego_pos, stage=3)
+
+    slot0_active = int(tm.active[:, 0].sum().item())
+    assert slot0_active >= 24, (
+        f"Issue 126 regression: slot 0 starved on 3.0m approaches ({slot0_active}/{E} active)"
+    )
+    # Verify both static hazards (ROLE_STATIC=1) and slow IDM leads (ROLE_LEAD_IDM=2) occur in Stage 3
+    roles_s0 = tm.role[:, 0][tm.active[:, 0]].tolist()
+    assert 1 in roles_s0 and 2 in roles_s0, f"Expected static + IDM mix, got roles={set(roles_s0)}"
+
+
+def test_issue126_opponent_step_multi_agent_halts_cross_traffic_and_clears_cleanly():
+    """Regression test (Issue 126): IntersectionAdapter with num_agents=1 arbitrates & clears traffic_1 cleanly."""
+    graph = load_three_loop_graph(device="cpu")
+    ds = float(graph.ds)
+    adapter = IntersectionAdapter(
+        num_envs=1, device="cpu", num_agents=1, virtual_traffic_enabled=False
+    )
+    try:
+        # Register Ego on SPINE_S (edge 0, heading South -> J55) going STRAIGHT
+        adapter.register_external_blocker(
+            env_id=0, agent_id="ego_0", edge_id=0, turn_token=0.0, speed=0.50
+        )
+        tm = TrafficManager(num_envs=1, max_opponents=3, stage=3, device="cpu", graph=graph)
+        tm.active[0, 1] = True
+        tm.edge_ids[0, 1] = 3  # EAST_CW approaching J55 (perpendicular to SPINE_S!)
+        tm.route_ids[0, 1] = 3 * 3 + 1  # STRAIGHT
+        end_m = float(graph.route_edge_end_idx[10].item()) * ds
+        tm.s_m[0, 1] = end_m - 0.80  # inside stop-bar hold window [0.15, 1.60]
+        tm.speed[0, 1] = 0.40
+        tm._sync_poses(update_prev=False)
+
+        opp_sts, meta = tm.build_opponent_intersection_states(0)
+        go_map = adapter.step_multi_agent(0, opp_sts)
+        assert meta[1][2] is True  # can_hold_at_stop_bar
+        assert go_map["traffic_1"] <= 0.5, (
+            f"Perpendicular traffic_1 must receive RED when ego_0 occupies J55, got {go_map}"
+        )
+        assert adapter._agent_active_junction[0].get("traffic_1") == "junction_55"
+
+        # Move traffic_1 past exit -> must clear from _agent_active_junction (zero zombie leak!)
+        tm.s_m[0, 1] = end_m + 3.0
+        tm._sync_poses(update_prev=False)
+        opp_sts_exit, _ = tm.build_opponent_intersection_states(0)
+        go_exit = adapter.step_multi_agent(0, opp_sts_exit)
+        assert go_exit["traffic_1"] == 1.0
+        assert "traffic_1" not in adapter._agent_active_junction[0]
+    finally:
+        adapter.close()
+
+
+def test_issue126_checkpoint_probe_reports_depth_obstacle_and_zero_reinit_neutral(tmp_path):
+    """Verify checkpoint_probe reports mu_depth_obs_throt & zeroing depth columns yields 0.0 delta_depth_throt."""
+    obs_space = gym.spaces.Box(
+        low=-1.0, high=1.0, shape=(25088 + TELEMETRY_DIM + DEPTH_BINS_DIM,)
+    )
+    act_space = gym.spaces.Box(low=-1.0, high=1.0, shape=(2,))
+    actor = ARCProActor(obs_space, act_space, device="cpu", depth_bins=DEPTH_BINS_DIM)
+    with torch.no_grad():
+        actor.policy_head[0].weight[:, 76 : 76 + DEPTH_BINS_DIM].zero_()
+    ckpt_p = tmp_path / "agent_zero_depth.pt"
+    torch.save({"policy": actor.state_dict()}, ckpt_p)
+
+    res = evaluate_checkpoint(str(ckpt_p), equivariant=True)
+    assert res["depth_bins"] == DEPTH_BINS_DIM
+    assert res["depth_weight_l2"] == 0.0
+    assert abs(float(res["delta_depth_throt"])) < 1e-4
+

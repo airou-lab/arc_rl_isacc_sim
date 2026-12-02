@@ -1,21 +1,22 @@
 # ARCPro RL Development Roadmap
 
 **ClearSet Project Roadmap**  
-**Last Updated:** 2026-11-22  
+**Last Updated:** 2026-12-01  
 **Active Baseline:** `rollback/clean-baseline` (canonical state tracked in `RESUME HERE.md` and `.cs/cs_turns.db`)
 
-> **Strategic Rule:** Gate each major capability behind hard exit metrics so single-robot vision control, scene rendering (3DGS), generative weather augmentation (Cosmos), and multi-agent coordination (MARL) never compound debugging complexity simultaneously.
+> **Strategic Rule:** Gate each major capability behind hard exit metrics so single-robot vision control, multi-agent coordination (MARL), scene rendering (3DGS), and generative weather augmentation (Cosmos) never compound debugging complexity simultaneously.
 
 ### Phased Master Plan Overview
 
 | Phase | Milestone | Focus & Scope | Target Hardware / Stack | Exit Gate |
 | :--- | :--- | :--- | :--- | :--- |
 | **Phase 0** | `M005` | Single-robot RGB lap mastery on USD *(COMPLETE — 33+ consecutive zero-reset laps, `agent_750000.pt` 5-sector verified)* | RTX 3060 (12 GB) / Isaac Sim 5.1 | Full 50.72m lap (`>1,840 steps`, zero resets) |
-| **Phase 1** | `M005.5` | Visual/collision proxy split, light/exposure DR, 1-env Cosmos/HDF5 recorder | RTX 3060 (12 GB) / Isaac Sim 5.1 | Default 48-env PPO unchanged; valid multimodal export |
-| **Phase 2** | `M006`–`M007` | Multi-branch intersection gates *(Phase 01 DONE; Phase 01b 3-Loop Graph ACTIVE)*, stop-bar FSM (`GoSignalManager`), `RoadManager(N)` & opponent traffic TTC | RTX 3060 → Multi-GPU/Workstation | Multi-branch turn-token routing + compliant stop-bar dwell + collision-free traffic |
-| **Phase 3** | `M008` | Camera-only Asymmetric MARL (`DirectMARLEnv` + `skrl` MAPPO) | RTX 3060 (small fleet) / >=48 GB GPU | Camera-only multi-car overtaking/yielding |
-| **Phase 4** | `M009` | Real-world NuRec 3DGS `.usdz` track digital twin + RL fine-tuning | >24–48 GB GPU (e.g. RTX PRO 6000) + Isaac Sim 5.1 GA+/6.x | Full single & MARL laps in 3DGS scene |
-| **Phase 5** | `M010` | Offline Cosmos Transfer weather/lighting augmentation + F1Tenth fleet sim-to-real | >=48–96 GB GPU / Cloud NIM | Zero-shot robustness across lighting/glare & real track |
+| **Phase 1** | `M006` | Multi-branch 3-loop graph, stop-bar FSM (`GoSignalManager`) & `IntersectionNodeServer` adapter *(COMPLETE — Stage 2 + Phase 02/03 verified)* | RTX 3060 (12 GB) / Isaac Sim 5.1 | 24-route turn-token routing + compliant stop-bar dwell |
+| **Phase 2** | `M007` | 32-bin depth corridor, kinematic fleet traffic (Stages A/B/C), RSS/TTC safety & ROS 2 hardware bridge *(ACTIVE — Phase 05 Gate Running)* | RTX 3060 (12 GB) / Isaac Sim 5.1 | 24-route + `OUTER` 3D hill + Stage C traffic compliance (`m007_traffic_auditor.py`) |
+| **Phase 3** | `M008` | Camera-only Asymmetric MARL (`DirectMARLEnv` + batch-stacked CTDE `TelemetryPPO`, `E × N = 48`) *(NEXT — Spec: `.planning/phases/M008-SPEC.md`)* | RTX 3060 (`24×2` / `16×3`) → Workstation | V2I + Pure-Camera 4-way yielding, platooning & Stage 3 gated overtaking |
+| **Phase 4** | `M005.5` | Visual/collision proxy split, light/exposure DR & single/MARL Cosmos HDF5 recorder *(Spec: `.planning/phases/M005.5-SPEC.md`)* | RTX 3060 (12 GB) / Isaac Sim 5.1 | Default PPO/MARL unchanged; valid single & MARL multimodal HDF5 export |
+| **Phase 5** | `M009` | Real-world NuRec 3DGS `.usdz` track digital twin + KL-anchored RL fine-tuning | >24–48 GB GPU (e.g. RTX PRO 6000) + Isaac Sim 5.1 GA+/6.x | Full single & MARL laps in 3DGS scene |
+| **Phase 6** | `M010` | Offline Cosmos Transfer weather/lighting augmentation + F1Tenth fleet sim-to-real | >=48–96 GB GPU / Cloud NIM + Jetson Orin | Zero-shot robustness across lighting/glare & physical track |
 
 ---
 
@@ -34,39 +35,33 @@
 
 ---
 
-## Milestone M005.5: Scene Decoupling, Visual DR & Cosmos Capture Scaffolding *(Phase 1 — PREP)*
-**Objective:** Build zero-overhead abstractions for future NuRec 3DGS scenes, Replicator visual domain randomization, and single-env multi-modal rollout recording without disturbing default 48-env PPO training.
+## Milestone M005.5: Scene Decoupling, Visual DR & Cosmos Capture Scaffolding *(Phase 4 — SPECIFIED; Sequenced Post-M008)*
+**Objective:** Build zero-overhead abstractions for future NuRec 3DGS scenes, Replicator visual domain randomization, and single/MARL multi-modal rollout recording (`Spec: .planning/phases/M005.5-SPEC.md`).
 
-- [ ] **Track Backend & Collision Decoupling**
-  - Parameterize `ARCProSceneCfg.track` (`--track_backend {usd,nurec}` + `--track_usd_path`) to isolate the invisible PhysX collision proxy & `TrackManager` / `RoadManager` geometry frame from swappable visual assets.
-- [ ] **Lightweight Visual Domain Randomization (RTX 3060-Safe)**
-  - Add gated `DistantLightCfg` intensity/angle/color and camera exposure/noise randomization toggles (`isaacsim.replicator.domain_randomization` / event terms) for post-convergence fine-tuning.
-- [ ] **Single-Env Multimodal Rollout Recorder**
-  - Add `--record_cosmos` / `--record_hdf5` mode to `play_skrl.py` (`--num_envs 1`) capturing synchronized `rgb`, `semantic_segmentation`, `distance_to_image_plane`, `normals`, and `(obs, action)` logs alongside ARCPro prompt templates compatible with `IsaacLab/scripts/tools/cosmos/cosmos_prompt_gen.py`.
+- [ ] **Phase 01: Track Backend & Collision Decoupling (`openStreetUSD/track_collision_only_1x.usda`)**
+  - Parameterize `ARCProSceneCfg` & `ARCProMARLSceneCfg` (`ARCPRO_TRACK_BACKEND={usd,nurec}` + `ARCPRO_TRACK_VISUAL_USD`) to isolate the invisible PhysX collision proxy from swappable visual assets.
+- [ ] **Phase 02: Lightweight Visual Domain Randomization (`arcproLab/mdp/visual_dr.py`)**
+  - Add gated `ARCPRO_ENABLE_LIGHT_DR=1` `DistantLight` azimuth/elevation/intensity/kelvin and camera exposure perturbation toggles (`0 MB` VRAM cost).
+- [ ] **Phase 03: Single & MARL Multimodal Cosmos / HDF5 Recorder (`arcproLab/scripts/cosmos_recorder.py`)**
+  - Export synchronized `rgb`, `distance_to_image_plane`, `normals`, `semantic_segmentation`, and `(obs, actions)` HDF5 demos + `arcpro_cosmos_templates.json` compatible with `hdf5_to_mp4.py` and `cosmos_prompt_gen.py`.
 
 ---
 
-## Milestone M006: Smart Intersection Signals, Multi-Branch Topology & Dynamic Traffic Coordination *(ACTIVE)*
+## Milestone M006: Smart Intersection Signals, Multi-Branch Topology & Dynamic Traffic Coordination *(Phase 1 — COMPLETE)*
 **Objective:** Enable command-conditioned multi-branch navigation (`turn_token in {-1.0, 0.0, +1.0}`) across the 3-loop USD track (`junction_55`, `junction_18`, C2) and integrate active traffic light states, stop-bar compliance, and dynamic priority arbitration.
 
 - [x] **Phase 01: Multi-Branch Intersection Gates (Gates 1, 2 & 3 — Spec: `.planning/phases/M006-01-SPEC.md`)**
-  - **Gate 1 (`track_manager.py`):** Pre-materialized 3-branch `(3, 5000, 3)` waypoint & curvature tensor bank (`Left/-1.0`, `Straight/0.0`, `Right/+1.0`) with bit-exact M005 single-loop default (`randomize_turn_tokens=False`).
-  - **Gate 2 (`track_topology.py`, `terminations.py`):** Token-gated spatial permeability (`in_branch_permeable_gate`, token-aware `in_off_cliff_east` & `in_wrong_lane_intersection`) without modifying `track_boundaries_1x.npz`.
-  - **Gate 3 (`road_manager.py`, `rewards.py`, `events.py`):** Vectorized `RoadManager` mission-token FSM ordered before `TrackManager.compute_errors()`, curvature-sign-symmetric `lateral_error_reward`, and branch-switch re-anchoring in `waypoint_progress_reward`. Verified (`44/44` in `tests/test_multi_branch_gates.py`).
-- [/] **Phase 01b: Full 3-Loop Continuous Directed Road Graph & Stage 1/2 Curriculum (`Spec: .planning/phases/M006-01B-SPEC.md`)** *(ACTIVE — Stage 1 COMPLETE at `175k`, Stage 2 3-Branch ACTIVE)*
-  - Implemented 8-edge, 24-route continuous directed road graph (`track_graph.py`), O(1) intersection handoffs, branch-aware `pre_turn_lead = 65/45` `turn_token` window, unmasked `J55`/`J18` white corner curbs, `ARCProCritic` mirror canonicalization, `intersection_exit_bonus`, warm-start `log_std` unfreeze (`-0.5`), and Sentinel multi-branch guards.
-  - Stage 1 (`-1.0,0.0`, Left + Straight) reached `Ep_Len = 1,412` (`max = 1,850`) at `agent_175000.pt`; Stage 2 (`-1.0,0.0,1.0`) promoted in `logs/ppo_skrl_rollback_clean-baseline_m006_3loop/`.
-- [ ] **Phase 02: Stop-Bar FSM & Visual Stop-Line Activation (`Spec: .planning/phases/M006-02-SPEC.md`)** *(IMPLEMENTED & CPU-VERIFIED; READY FOR LAUNCH)*
-  - Connect `arcproLab/mdp/go_signal_manager.py` (3-state `APPROACH` $\to$ `STOP` $\to$ `DEPART` FSM with `_stopped_in_zone` latch and 8-arm RHD `in_stop_bar` / `in_stop_bar_approach` pre-gates) with pinhole-calibrated `VisualStopLineDetector` (`115°` HFOV, `15°` pitch).
-  - Expose `go_signal` (0.0 / 1.0) into telemetry observation vector slot 1, `actions.py` `_processed_actions` zero-velocity throttle gating, `red_light_stop_reward` / `green_light_departure_reward`, and `ARCProCritic` collapsed-variance healing (`obs_running_var[1]`).
-  - Enforce zero-velocity dwell at transverse stop bars until green go signal is issued.
-- [ ] **Phase 03: Networked Intersection Node Server & Closed-Loop Compliance Gates**
-  - Integrate `arcproLab/policy_stack/agent/intersection_node_server.py` and `intersection_topology.json`.
-  - Headless verification: Validate full stop at stop-bar line ($v = 0.0\text{ m/s}$), dwell for 3.0s, and smooth departure upon green go signal.
+  - Pre-materialized 3-branch `(3, 5000, 3)` waypoint & curvature bank, token-gated spatial permeability (`in_branch_permeable_gate`), and vectorized `RoadManager` mission-token FSM (`44/44` in `tests/test_multi_branch_gates.py`).
+- [x] **Phase 01b: Full 3-Loop Continuous Directed Road Graph & Stage 1/2 Curriculum (`Spec: .planning/phases/M006-01B-SPEC.md`)**
+  - Implemented 8-edge, 24-route continuous directed road graph (`track_graph.py`), O(1) intersection handoffs, branch-aware `pre_turn_lead = 65/45`, `ARCProCritic` mirror canonicalization, and 96% approach spawn rebalancing.
+- [x] **Phase 02: Stop-Bar FSM & Visual Stop-Line Activation (`Spec: .planning/phases/M006-02-SPEC.md`)**
+  - Connected 3-state `GoSignalManager` (`APPROACH -> STOP -> DEPART`, `_stopped_in_zone` latch) with pinhole-calibrated `VisualStopLineDetector` (`115°` HFOV, `15°` pitch), telemetry slot 1 `go_signal`, and `_processed_actions` brake gating.
+- [x] **Phase 03: Networked Intersection Node Server & Closed-Loop Compliance Gates (`Spec: .planning/phases/M006-03-SPEC.md`)**
+  - Integrated pure-CPU dual-intersection (`J55` + `J18`) `IntersectionAdapter` (`arcproLab/mdp/intersection_adapter.py`, `LoopbackTcpTransport`, zero `policy_stack/` submodule edits) and `phase03_compliance_auditor.py`.
 
 ---
 
-## Milestone M007: Multi-Robot Fleet Interaction & Forward Obstacle Detection / Avoidance *(IMPLEMENTED & CPU-VERIFIED — OPT-IN READY)*
+## Milestone M007: Multi-Robot Fleet Interaction & Forward Obstacle Detection / Avoidance *(Phase 2 — ACTIVE CLOSING GATE)*
 **Objective:** Introduce dynamic opponent vehicles into the simulation and equip the policy with low-latency obstacle avoidance and adaptive braking using a sensor-agnostic 32-bin forward corridor (`Spec: .planning/phases/M007-SPEC.md`). Defaults (`ARCPRO_ENABLE_DEPTH=0`, `ARCPRO_TRAFFIC_STAGE=0`) remain 100% bit-exact with M005/M006.
 
 - [x] **Phase 1: 32-Bin Geometry-Aware Depth Corridor & Equivariant `76 -> 108` Policy (`tests/test_m007_depth_corridor.py`)**
@@ -83,21 +78,23 @@
 - [x] **Phase 4: Isolated Sensor-Agnostic Hardware Bridge (`arcpro_perception_bridge/`, `tests/test_m007_hardware_bridge.py`)**
   - Standardized `/arcpro/perception/range_scan_32` (`msg/RangeScan32.msg`, `SensorDataQoS`, `100 ms` staleness watchdog, RViz2 `LaserScan` companion) with zero edits to `arcproLab/policy_stack/`.
   - Implemented plug-and-play adapters for Intel RealSense D435i/D455 (with Temporal MinZ Latch), TI IWR6843 (`60–64 GHz`) / IWR1843 (`77 GHz`) mmWave Radar (angular splatting, `100 ms` tracklets, Doppler late-fusion `SENSOR_FUSED`), and Dual MIPI CSI-2 NVMM/NITROS stereo.
-- [ ] **Phase 5 (GPU Bake & Headless Audit Gate):** Run RTX 3060 VRAM/throughput benchmark + Stage A/B/C closed-loop headless traffic compliance audit after user authorizes training transition.
+- [/] **Phase 5 (24-Route + 3D Hill + Stage C Headless Traffic Gate — `arcproLab/scripts/m007_traffic_auditor.py`):** Benchmark Stage C candidate checkpoints (`800k`, `1150k`, `1200k`+) across all 24 routes (Shield-OFF), Stage A/B lead queuing, and `OUTER` `±26.7°` 3D hill oncoming traffic (`< 10.5 GB` VRAM) to select the M007 champion.
 
 ---
 
-## Milestone M008: Camera-Only Asymmetric MARL *(Phase 3 — RESEARCH CORE)*
-**Objective:** Train decentralized, camera-only multi-agent policies using Asymmetric Actor-Critic MARL (`DirectMARLEnv` + `skrl` MAPPO) so fleets coordinate lane-keeping, yielding, merging, and overtaking without V2V/GPS leakage at deployment.
+## Milestone M008: Camera-Only Asymmetric MARL *(Phase 3 — SPECIFIED & NEXT; Spec: `.planning/phases/M008-SPEC.md`)*
+**Objective:** Train decentralized, parameter-shared camera+depth multi-agent policies (`108D` `ARCProActor`) using batch-stacked Asymmetric CTDE MAPPO (`ARCProDirectMARLEnv` + `SKRLMARLFlattenWrapper` + `TelemetryPPO`, `E × N = 48` camera tiles on 12 GB RTX 3060) with zero V2V/GPS coordinate leakage at deployment.
 
-- [ ] **Phase 1: Multi-Agent Environment & `RoadManager(N)` Generalization**
-  - Generalize `RoadManager`, `GoSignalManager`, and curriculum spawners (`mdp/events.py`) from single-robot (`N=1`) to `N` concurrent ego agents with non-overlapping waypoint spawns.
-  - Wrap task on Isaac Lab `DirectMARLEnv` / `DirectMARLEnvCfg` compatible with `IsaacLab/scripts/reinforcement_learning/skrl/train.py` (`IPPO` / `MAPPO`).
-- [ ] **Phase 2: Asymmetric Observation & Centralized Critic**
-  - **Actor (Decentralized, Camera-Only):** Pure front RGB (`SpatialSoftmax2d` + short temporal/action history + discrete `turn_token`/`go_signal`) — no privileged state or neighbor coordinates.
-  - **Critic (Centralized, Privileged MARL State):** Global multi-agent poses, relative velocities, TTC matrix, and intersection queue order in `ARCProCritic`.
-- [ ] **Phase 3: Interactive Fleet Verification Gate**
-  - Headless & headed verification: Zero inter-car collisions across multi-car overtaking, yielding, and 4-way intersection conflict scenarios from RGB-only actors.
+- [ ] **Phase 01: Multi-Agent MDP Core & Kinematic Fault Credit Assignment (`arcproLab/mdp/marl_fleet_core.py`, `go_signal_manager.py`)**
+  - Generalize `GoSignalManager` to `(E, N)` with per-episode V2I Server vs. Pure-Camera Unarbitrated (`go_signal=1.0`) ablation support.
+  - Implement conflict-free `N`-ego 3-loop spawner, all-pairs `(E, N, N-1)` 2D OBB + Frenet RSS/TTC metrics, `24D` mirror-canonicalized ego-centric Fleet Critic vector, and kinematic fault attribution (`at_fault` `-400` crash vs. innocent peer `truncated=True` value bootstrap).
+- [ ] **Phase 02: IsaacLab `ARCProDirectMARLEnv` & Multi-`TiledCamera` Scene (`arcproLab/arcpro_marl_env.py`)**
+  - Spawn `N = 2..3` articulated `F1Tenth_Metric.usd` peers + `tiled_camera_0..{N-1}` (`24×2` / `16×3 = 48` total tiles, `< 9.5 GB` VRAM) backed by a flattened `E*N` `TrackManager` and atomic `any_agent_terminated | episode_timeout` resets.
+- [ ] **Phase 03: Batch-Stacked Equivariant CTDE MAPPO & `18D -> 24D` Zero-Shock Warm-Start (`arcproLab/agents/skrl_marl_wrapper.py`)**
+  - Bypass `skrl 1.3.0` stock `MAPPO` bugs by stacking `(E, N)` into `TelemetryPPO` (`2`-slot ping-pong non-aliasing, decoupled Actor/Critic Adam, $L_{\text{sym}} = 0.5$), warm-starting directly from the M007 Stage C champion.
+- [ ] **Phase 04: 3-Stage Fleet Curriculum, V2I/Visual Ablation & Gated Straightaway Overtaking (`arcproLab/scripts/m008_marl_auditor.py`)**
+  - **Stages 1–2 (Strict RHD Lethal Yellow):** `N=2` V2I platooning/queuing $\to$ `N=3` mixed V2I (`50%`) + Pure-Camera Unarbitrated (`50%`) 4-way yielding & `OUTER` 3D hill spacing.
+  - **Stage 3 (Gated Overtaking):** Controlled `pass_allowed` straightaway overtaking around stalled (`< 0.12 m/s`) vehicles when oncoming sightlines are clear, verified via `m008_marl_auditor.py`.
 
 ---
 

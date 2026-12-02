@@ -106,11 +106,53 @@ def reset_robot_curriculum_spawn(
             chosen_idx = torch.clamp(chosen_idx, min=0, max=spawns.shape[0] - 1)
 
         chosen = spawns[chosen_idx]
-        base_x = chosen[:, 0]
-        base_y = chosen[:, 1]
-        base_z = chosen[:, 2]
-        base_yaw = chosen[:, 3]
-        spawn_edge_ids = chosen[:, 4].long()
+        base_x = chosen[:, 0].clone()
+        base_y = chosen[:, 1].clone()
+        base_z = chosen[:, 2].clone()
+        base_yaw = chosen[:, 3].clone()
+        spawn_edge_ids = chosen[:, 4].long().clone()
+
+        # Issue 126 Fix: When M007 traffic_stage > 0 (and not forced to a single edge),
+        # sample 55% long-corridor spawns (8-25m upstream of J55/J18 on EAST/WEST/OUTER)
+        # so slot-0 static hazards & slow IDM lead cars always have open runway ahead,
+        # while keeping 45% canonical 3.0m approach spawns for intersection compliance.
+        tr_stage_spawn = int(
+            getattr(getattr(env, "cfg", None), "traffic_stage", 0)
+            or int(os.environ.get("ARCPRO_TRAFFIC_STAGE", "0").strip() or "0")
+        )
+        if tr_stage_spawn > 0 and forced_edge is None:
+            try:
+                from mdp.track_graph import sample_route_pose_3d
+            except ImportError:
+                from arcproLab.mdp.track_graph import sample_route_pose_3d
+
+            corridor_mask = torch.rand(num_resets, device=env.device) < 0.55
+            if bool(corridor_mask.any().item()):
+                c_idx = torch.nonzero(corridor_mask, as_tuple=False).view(-1)
+                n_c = int(c_idx.numel())
+                long_edges = torch.tensor(
+                    [2, 3, 4, 5, 6, 7], device=env.device, dtype=torch.long
+                )
+                c_edges = long_edges[
+                    torch.randint(0, long_edges.numel(), (n_c,), device=env.device)
+                ]
+                c_rids = c_edges * 3 + 1
+                ds = float(graph.ds)
+                edge_end_m = graph.route_edge_end_idx[c_rids].to(dtype=torch.float32) * ds
+                min_back = torch.full_like(edge_end_m, 8.0)
+                max_back = torch.clamp(edge_end_m - 2.0, min=8.0, max=28.0)
+                dist_back = min_back + torch.rand(n_c, device=env.device) * (
+                    max_back - min_back
+                )
+                c_s_m = torch.clamp(edge_end_m - dist_back, min=1.2)
+                c_pos, _, c_yaw = sample_route_pose_3d(
+                    graph, c_rids, c_s_m, h_origin=0.0
+                )
+                base_x[c_idx] = c_pos[:, 0]
+                base_y[c_idx] = c_pos[:, 1]
+                base_z[c_idx] = c_pos[:, 2]
+                base_yaw[c_idx] = c_yaw
+                spawn_edge_ids[c_idx] = c_edges
     else:
         forced_sector = os.environ.get("ARCPRO_FORCE_SECTOR")
         if forced_sector is not None and forced_sector.strip() in (

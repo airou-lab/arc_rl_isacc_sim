@@ -348,6 +348,9 @@ class IntersectionAdapter:
         self._active_junction: List[List[Optional[str]]] = [
             [None] * self.num_agents for _ in range(self.num_envs)
         ]
+        self._agent_active_junction: List[Dict[str, Optional[str]]] = [
+            {} for _ in range(self.num_envs)
+        ]
         self._virtual_blockers: List[List[Dict[str, Any]]] = [
             [] for _ in range(self.num_envs)
         ]
@@ -423,6 +426,9 @@ class IntersectionAdapter:
             if self._active_junction[env_id][a] is not None:
                 self._clear_agent(env_id, f"ego_{a}")
                 self._active_junction[env_id][a] = None
+        for aid in list(self._agent_active_junction[env_id]):
+            self._clear_agent(env_id, aid)
+        self._agent_active_junction[env_id].clear()
         for vb in self._virtual_blockers[env_id]:
             self._clear_agent(env_id, vb["agent_id"])
         self._virtual_blockers[env_id].clear()
@@ -604,14 +610,18 @@ class IntersectionAdapter:
     def step_multi_agent(
         self, env_id: int, agent_states: Sequence[Dict[str, Any]]
     ) -> Dict[str, float]:
-        """Arbitrate N physical ego agents inside one shared world (M007/M008 MARL API)."""
+        """Arbitrate N physical ego/opponent agents inside one shared world (M007/M008 API)."""
         results: Dict[str, float] = {}
+        env_map = self._agent_active_junction[env_id]
         for idx, st in enumerate(agent_states):
             aid = str(st.get("agent_id", f"ego_{idx}"))
             if not bool(st.get("active", True)):
-                if idx < self.num_agents and self._active_junction[env_id][idx]:
+                if env_map.get(aid) is not None:
                     self._clear_agent(env_id, aid)
-                    self._active_junction[env_id][idx] = None
+                    env_map.pop(aid, None)
+                if idx < self.num_agents and self._active_junction[env_id][idx]:
+                    if aid == f"ego_{idx}":
+                        self._active_junction[env_id][idx] = None
                 results[aid] = 1.0
                 continue
             pos_xy = (float(st["position"][0]), float(st["position"][1]))
@@ -629,15 +639,16 @@ class IntersectionAdapter:
                 hdg,
                 max(abs(float(st.get("speed", 0.0))), self.nominal_approach_speed),
             )
-            prev_iid = (
-                self._active_junction[env_id][idx] if idx < self.num_agents else None
-            )
+            prev_iid = env_map.get(aid)
             if prev_iid is not None and prev_iid != iid:
                 self._clear_agent(env_id, aid)
+                env_map.pop(aid, None)
                 prev_iid = None
             results[aid] = self._call_core(env_id, prev_iid is None, msg)
-            if prev_iid is None and idx < self.num_agents:
-                self._active_junction[env_id][idx] = iid
+            if prev_iid is None:
+                env_map[aid] = iid
+                if idx < self.num_agents and aid == f"ego_{idx}":
+                    self._active_junction[env_id][idx] = iid
         return results
 
     def close(self) -> None:

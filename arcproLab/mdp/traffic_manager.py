@@ -399,10 +399,10 @@ class TrafficManager:
                 turn_b = int(torch.randint(0, 3, (1,)).item())
                 rid = edge_id * 3 + turn_b
                 edge_end_m = float(self.graph.route_edge_end_idx[rid].item()) * ds
-                s_clamped = max(0.50, min(edge_end_m - 1.25, s_cand))
+                s_clamped = max(0.50, min(edge_end_m - 1.00, s_cand))
                 if edge_id == e_ego and (s_clamped - s_ego) < 1.80:
                     return False
-                if s_clamped <= 0.40 or s_clamped >= edge_end_m - 1.20:
+                if s_clamped <= 0.40 or s_clamped >= edge_end_m - 0.95:
                     return False
                 pos_c, _, _ = sample_route_pose_3d(
                     self.graph,
@@ -429,19 +429,25 @@ class TrafficManager:
             if self.stage == 1:
                 # Stage A: 80% temporary stopped hazard (<=5s dwell), 20% clear road
                 if float(torch.rand(1).item()) >= 0.20:
-                    gap = 2.50 + float(torch.rand(1).item()) * 3.00
+                    gap = 2.20 + float(torch.rand(1).item()) * 3.00
                     dwell = int(125 + torch.randint(0, 126, (1,)).item())  # 2.5-5.0s
                     _try_place(0, ROLE_STATIC, e_ego, s_ego + gap, 0.0, 0.35, dwell)
             elif self.stage == 2:
                 # Stage B: IDM slow lead car (0.18-0.48 m/s) ahead on Ego's edge
-                gap = 1.80 + float(torch.rand(1).item()) * 2.70
+                gap = 1.85 + float(torch.rand(1).item()) * 2.70
                 v_des = 0.18 + float(torch.rand(1).item()) * 0.30
                 _try_place(0, ROLE_LEAD_IDM, e_ego, s_ego + gap, v_des * 0.8, v_des, 0)
             else:
-                # Stage C: IDM lead + perpendicular J55/J18 cross-traffic + paired oncoming car
-                gap = 1.80 + float(torch.rand(1).item()) * 2.50
-                v_des = 0.20 + float(torch.rand(1).item()) * 0.28
-                _try_place(0, ROLE_LEAD_IDM, e_ego, s_ego + gap, v_des * 0.8, v_des, 0)
+                # Stage C: Mix 35% temporary stopped hazards + 65% slow IDM lead cars + cross + oncoming
+                gap = 1.85 + float(torch.rand(1).item()) * 2.50
+                if float(torch.rand(1).item()) < 0.35:
+                    dwell = int(125 + torch.randint(0, 101, (1,)).item())  # 2.5-4.5s
+                    _try_place(0, ROLE_STATIC, e_ego, s_ego + gap, 0.0, 0.38, dwell)
+                else:
+                    v_des = 0.15 + float(torch.rand(1).item()) * 0.27
+                    _try_place(
+                        0, ROLE_LEAD_IDM, e_ego, s_ego + gap, v_des * 0.8, v_des, 0
+                    )
                 perp_edge = _PERP_EDGES[e_ego][int(torch.randint(0, 2, (1,)).item())]
                 perp_rid = perp_edge * 3 + 1
                 perp_end_m = float(self.graph.route_edge_end_idx[perp_rid].item()) * ds
@@ -651,6 +657,50 @@ class TrafficManager:
                 }
             )
         return states
+
+    def build_opponent_intersection_states(
+        self, env_id: int
+    ) -> Tuple[List[Dict[str, Any]], List[Tuple[int, str, bool]]]:
+        """Return `(opp_states, slot_meta)` for live `IntersectionAdapter.step_multi_agent()` arbitration.
+
+        Each `slot_meta` entry is `(slot_idx, agent_id, can_hold_at_stop_bar)`.
+        Opponents approaching a stop bar (`0.15 <= dist_to_end <= 1.60 m`) obey red lights,
+        while opponents already inside the junction (`-2.20 <= dist_to_end < 0.15 m`) stay
+        registered as occupying the box without freezing mid-intersection.
+        """
+        states: List[Dict[str, Any]] = []
+        slot_meta: List[Tuple[int, str, bool]] = []
+        ds = float(self.graph.ds)
+        for k in range(self.max_opponents):
+            aid = f"traffic_{k}"
+            if not bool(self.active[env_id, k].item()):
+                states.append({"agent_id": aid, "active": False})
+                slot_meta.append((k, aid, False))
+                continue
+            rid = int(self.route_ids[env_id, k].item())
+            e_id = int(self.edge_ids[env_id, k].item())
+            turn_b = rid % 3
+            token = (-1.0, 0.0, 1.0)[turn_b]
+            edge_end_m = float(self.graph.route_edge_end_idx[rid].item()) * ds
+            dist_to_end = edge_end_m - float(self.s_m[env_id, k].item())
+            in_junction_window = -2.20 <= dist_to_end <= 1.60
+            can_hold = 0.15 <= dist_to_end <= 1.60
+            states.append(
+                {
+                    "agent_id": aid,
+                    "active": in_junction_window,
+                    "edge_id": e_id,
+                    "position": (
+                        float(self.pos_local[env_id, k, 0].item()),
+                        float(self.pos_local[env_id, k, 1].item()),
+                    ),
+                    "mission_token": token,
+                    "speed": float(self.speed[env_id, k].item()),
+                    "dest_junction": EDGE_DEST_JUNCTION[e_id],
+                }
+            )
+            slot_meta.append((k, aid, can_hold))
+        return states, slot_meta
 
 
 _TRAFFIC_MANAGER: Optional[TrafficManager] = None

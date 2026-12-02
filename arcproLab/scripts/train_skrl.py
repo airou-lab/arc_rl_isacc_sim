@@ -75,6 +75,14 @@ parser.add_argument(
     choices=[0, 1, 2, 3],
     help="Enable M007 multi-vehicle kinematic traffic curriculum stage (0=off, 1=static, 2=IDM lead, 3=fleet+cross).",
 )
+parser.add_argument(
+    "--reset_depth_weights",
+    "--reset-depth-weights",
+    dest="reset_depth_weights",
+    action="store_true",
+    default=False,
+    help="Zero-reinitialize ARCProActor depth-bin input columns (76..107) after loading checkpoint weights.",
+)
 AppLauncher.add_app_launcher_args(parser)
 args_cli = parser.parse_args()
 if args_cli.enable_depth:
@@ -311,6 +319,39 @@ def main():
         print(
             "[Train] Starting fresh training (policy, critic, value_preprocessor, and decoupled optimizers initialized fresh)."
         )
+
+    if args_cli.reset_depth_weights and getattr(agent.policy, "depth_bins", 0) > 0:
+        base_in = int(agent.policy.num_keypoints) * 2 + int(agent.policy.num_telemetry)
+        d_bins = int(agent.policy.depth_bins)
+        first_linear = agent.policy.policy_head[0]
+        if (
+            hasattr(first_linear, "weight")
+            and first_linear.weight.ndim == 2
+            and first_linear.weight.shape[1] >= base_in + d_bins
+        ):
+            w_param = first_linear.weight
+            with torch.no_grad():
+                w_param.data[:, base_in : base_in + d_bins].zero_()
+                for opt_name in ("policy_optimizer", "optimizer"):
+                    opt = getattr(agent, opt_name, None)
+                    if (
+                        opt is not None
+                        and hasattr(opt, "state")
+                        and w_param in opt.state
+                    ):
+                        p_state = opt.state[w_param]
+                        for k in ("exp_avg", "exp_avg_sq", "max_exp_avg_sq"):
+                            if (
+                                k in p_state
+                                and isinstance(p_state[k], torch.Tensor)
+                                and p_state[k].ndim == 2
+                                and p_state[k].shape[1] >= base_in + d_bins
+                            ):
+                                p_state[k][:, base_in : base_in + d_bins].zero_()
+            print(
+                f"[Train] Zero-reinitialized ARCProActor depth columns [{base_in}:{base_in + d_bins}] "
+                "(and cleared corresponding Adam moments)."
+            )
 
     # 7. Train
     print(f"Starting SKRL AAC training for {args_cli.total_timesteps} steps...")
