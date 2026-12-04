@@ -52,42 +52,56 @@ class AutonomousSentinel:
             os.environ["ARCPRO_LOG_FILE"] = os.path.abspath(log_file)
         self.state = load_state()
 
+    def _is_marl_mode(self) -> bool:
+        """Return True when M008 multi-agent MARL training mode is active."""
+        return os.environ.get("ARCPRO_MARL_NUM_AGENTS", "").strip() in ("2", "3")
+
     def _is_multi_branch_mode(self) -> bool:
-        """Return True when M006 randomized turn-token / 3-loop graph mode is active."""
+        """Return True when M006/M008 randomized turn-token / 3-loop graph mode is active."""
+        if self._is_marl_mode():
+            return True
         for key in ("ARCPRO_THREE_LOOP_GRAPH", "ARCPRO_RANDOMIZE_TURN_TOKENS"):
             if os.environ.get(key, "").strip().lower() in ("1", "true", "yes"):
                 return True
         return False
 
     def _build_start_cmd(self, resume_ckpt: str = "") -> List[str]:
-        """Build start_tmux_training.sh restart command preserving M006/M007 flags."""
+        """Build start_tmux_training.sh restart command preserving M006/M007/M008 flags."""
         cmd = ["bash", START_SCRIPT]
-        if self._is_multi_branch_mode():
-            allowed = os.environ.get("ARCPRO_ALLOWED_TOKENS", "-1.0,0.0,1.0").strip()
-            cmd.extend(
-                ["--multi_branch", "--allowed_tokens", allowed or "-1.0,0.0,1.0"]
-            )
-        if os.environ.get("ARCPRO_ENABLE_GO_SIGNAL", "0").strip().lower() in (
-            "1",
-            "true",
-            "yes",
-        ):
-            cmd.append("--enable_go_signal")
-        if os.environ.get("ARCPRO_INTERSECTION_SERVER", "0").strip().lower() in (
-            "1",
-            "true",
-            "yes",
-        ):
-            cmd.append("--intersection_server")
-        if os.environ.get("ARCPRO_ENABLE_DEPTH", "0").strip().lower() in (
-            "1",
-            "true",
-            "yes",
-        ):
-            cmd.append("--enable_depth")
-        traffic_stage = os.environ.get("ARCPRO_TRAFFIC_STAGE", "0").strip()
-        if traffic_stage in ("1", "2", "3"):
-            cmd.extend(["--traffic_stage", traffic_stage])
+        if self._is_marl_mode():
+            n_agents = os.environ.get("ARCPRO_MARL_NUM_AGENTS", "2").strip()
+            stage = os.environ.get("ARCPRO_MARL_STAGE", "1").strip()
+            unarb = os.environ.get("ARCPRO_UNARBITRATED_PROB", "").strip()
+            cmd.extend(["--marl", "--num_agents", n_agents, "--marl_stage", stage])
+            if unarb:
+                cmd.extend(["--unarbitrated_prob", unarb])
+        else:
+            if self._is_multi_branch_mode():
+                allowed = os.environ.get("ARCPRO_ALLOWED_TOKENS", "-1.0,0.0,1.0").strip()
+                cmd.extend(
+                    ["--multi_branch", "--allowed_tokens", allowed or "-1.0,0.0,1.0"]
+                )
+            if os.environ.get("ARCPRO_ENABLE_GO_SIGNAL", "0").strip().lower() in (
+                "1",
+                "true",
+                "yes",
+            ):
+                cmd.append("--enable_go_signal")
+            if os.environ.get("ARCPRO_INTERSECTION_SERVER", "0").strip().lower() in (
+                "1",
+                "true",
+                "yes",
+            ):
+                cmd.append("--intersection_server")
+            if os.environ.get("ARCPRO_ENABLE_DEPTH", "0").strip().lower() in (
+                "1",
+                "true",
+                "yes",
+            ):
+                cmd.append("--enable_depth")
+            traffic_stage = os.environ.get("ARCPRO_TRAFFIC_STAGE", "0").strip()
+            if traffic_stage in ("1", "2", "3"):
+                cmd.extend(["--traffic_stage", traffic_stage])
         reset_log_std = os.environ.get("ARCPRO_RESET_LOG_STD", "").strip()
         if reset_log_std:
             cmd.extend(["--reset_log_std", reset_log_std])
@@ -163,7 +177,7 @@ class AutonomousSentinel:
         if not proc.tmux_active:
             s5.append("tmux session 'training' is dead")
         if not proc.python_active:
-            s5.append("train_skrl.py process not detected")
+            s5.append("train_skrl.py / train_marl.py process not detected")
         if not proc.log_fresh and proc.log_age_seconds > 180.0:
             s5.append(f"training log is stale ({proc.log_age_seconds:.1f}s > 180s)")
         if proc.gpu.vram_used_mb > 11500.0:

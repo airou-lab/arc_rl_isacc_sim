@@ -8,7 +8,7 @@ if [ -n "$TMUX" ] && [ "${RUNNING_DETACHED:-0}" != "1" ]; then
     fi
 fi
 
-# Parse CLI flags: --fresh, --resume <ckpt>, --warm_start <ckpt>, --reset_log_std <val>, --multi_branch/--stage1/--stage2, --allowed_tokens <csv>, --go_signal/--phase2, --phase3/--intersection_server, --enable_depth, --traffic_stage <0..3>, --vision_mode {rgb,yuv}
+# Parse CLI flags: --fresh, --resume <ckpt>, --warm_start <ckpt>, --reset_log_std <val>, --multi_branch/--stage1/--stage2, --allowed_tokens <csv>, --go_signal/--phase2, --phase3/--intersection_server, --enable_depth, --traffic_stage <0..3>, --marl, --num_agents <2|3>, --marl_stage <1|2|3>, --unarbitrated_prob <float>, --vision_mode {rgb,yuv}
 FRESH_START=0
 EXPLICIT_CKPT=""
 WARM_START_CKPT=""
@@ -21,6 +21,10 @@ INTERSECTION_SERVER="${ARCPRO_INTERSECTION_SERVER:-0}"
 ENABLE_DEPTH="${ARCPRO_ENABLE_DEPTH:-0}"
 TRAFFIC_STAGE="${ARCPRO_TRAFFIC_STAGE:-0}"
 RESET_DEPTH_WEIGHTS=0
+MARL_MODE="${ARCPRO_MARL_MODE:-0}"
+MARL_NUM_AGENTS="${ARCPRO_MARL_NUM_AGENTS:-2}"
+MARL_STAGE="${ARCPRO_MARL_STAGE:-1}"
+MARL_UNARBITRATED_PROB="${ARCPRO_UNARBITRATED_PROB:-}"
 
 while [ $# -gt 0 ]; do
     case "$1" in
@@ -96,6 +100,41 @@ while [ $# -gt 0 ]; do
                 exit 1
             fi
             ;;
+        --marl)
+            MARL_MODE=1
+            MULTI_BRANCH=1
+            ENABLE_GO_SIGNAL=1
+            INTERSECTION_SERVER=1
+            ENABLE_DEPTH=1
+            shift
+            ;;
+        --num_agents|--num-agents)
+            if [ -n "${2:-}" ] && [[ "$2" =~ ^[23]$ ]]; then
+                MARL_NUM_AGENTS="$2"
+                shift 2
+            else
+                echo "Error: --num_agents requires 2 or 3." >&2
+                exit 1
+            fi
+            ;;
+        --marl_stage|--marl-stage)
+            if [ -n "${2:-}" ] && [[ "$2" =~ ^[1-3]$ ]]; then
+                MARL_STAGE="$2"
+                shift 2
+            else
+                echo "Error: --marl_stage requires an integer in 1..3." >&2
+                exit 1
+            fi
+            ;;
+        --unarbitrated_prob|--unarbitrated-prob)
+            if [ -n "${2:-}" ] && [[ "$2" =~ ^([0-9]+(\.[0-9]*)?|\.[0-9]+)$ ]]; then
+                MARL_UNARBITRATED_PROB="$2"
+                shift 2
+            else
+                echo "Error: --unarbitrated_prob requires a float in [0.0, 1.0]." >&2
+                exit 1
+            fi
+            ;;
         --resume)
             if [ -n "${2:-}" ]; then
                 EXPLICIT_CKPT="$2"
@@ -129,6 +168,7 @@ done
 tmux kill-session -t training 2>/dev/null || true
 pkill -f "[t]rain_policy.py" 2>/dev/null || true
 pkill -f "[t]rain_skrl.py" 2>/dev/null || true
+pkill -f "[t]rain_marl.py" 2>/dev/null || true
 
 # Resolve active branch and log paths without falling back to stale legacy logs
 mkdir -p logs
@@ -140,7 +180,10 @@ fi
 BRANCH=$(git rev-parse --abbrev-ref HEAD 2>/dev/null || echo "main")
 BRANCH_TAG=$(echo "$BRANCH" | tr '/' '_')
 LOG_SUFFIX=""
-if [ "$ENABLE_DEPTH" = "1" ] || [ "${TRAFFIC_STAGE:-0}" -gt 0 ]; then
+if [ "$MARL_MODE" = "1" ]; then
+    LOG_SUFFIX="m008_marl"
+    LOG_SUBDIR="logs/ppo_skrl_${BRANCH_TAG}_${LOG_SUFFIX}"
+elif [ "$ENABLE_DEPTH" = "1" ] || [ "${TRAFFIC_STAGE:-0}" -gt 0 ]; then
     LOG_SUFFIX="m007_traffic"
     LOG_SUBDIR="logs/ppo_skrl_${BRANCH_TAG}_${LOG_SUFFIX}"
 elif [ "$MULTI_BRANCH" = "1" ]; then
@@ -210,9 +253,25 @@ if [ "$ENABLE_DEPTH" = "1" ]; then
     ENV_EXPORTS="$ENV_EXPORTS export ARCPRO_ENABLE_DEPTH=1;"
     SENTINEL_ENV="${SENTINEL_ENV}ARCPRO_ENABLE_DEPTH=1 "
 fi
-if [ "${TRAFFIC_STAGE:-0}" -gt 0 ]; then
+if [ "${TRAFFIC_STAGE:-0}" -gt 0 ] && [ "$MARL_MODE" != "1" ]; then
     ENV_EXPORTS="$ENV_EXPORTS export ARCPRO_TRAFFIC_STAGE=$TRAFFIC_STAGE;"
     SENTINEL_ENV="${SENTINEL_ENV}ARCPRO_TRAFFIC_STAGE=$TRAFFIC_STAGE "
+fi
+if [ "$MARL_MODE" = "1" ]; then
+    if [ -z "$MARL_UNARBITRATED_PROB" ]; then
+        if [ "$MARL_STAGE" -ge 2 ]; then
+            MARL_UNARBITRATED_PROB="0.5"
+        else
+            MARL_UNARBITRATED_PROB="0.0"
+        fi
+    fi
+    NUM_ENVS=$((48 / MARL_NUM_AGENTS))
+    TRAIN_SCRIPT="arcproLab/scripts/train_marl.py"
+    ENV_EXPORTS="$ENV_EXPORTS export ARCPRO_MARL_NUM_AGENTS=$MARL_NUM_AGENTS; export ARCPRO_MARL_STAGE=$MARL_STAGE; export ARCPRO_UNARBITRATED_PROB=$MARL_UNARBITRATED_PROB;"
+    SENTINEL_ENV="${SENTINEL_ENV}ARCPRO_MARL_NUM_AGENTS=$MARL_NUM_AGENTS ARCPRO_MARL_STAGE=$MARL_STAGE ARCPRO_UNARBITRATED_PROB=$MARL_UNARBITRATED_PROB "
+else
+    NUM_ENVS=48
+    TRAIN_SCRIPT="arcproLab/scripts/train_skrl.py"
 fi
 if [ -n "$WARM_START_CKPT" ]; then
     SENTINEL_ENV="${SENTINEL_ENV}ARCPRO_WARM_START_CKPT=\"$WARM_START_CKPT\" "
@@ -225,11 +284,15 @@ TRAIN_FLAGS="--vision_mode $VISION_MODE"
 if [ -n "$LOG_SUFFIX" ]; then
     TRAIN_FLAGS="$TRAIN_FLAGS --log_suffix $LOG_SUFFIX"
 fi
-if [ "$ENABLE_DEPTH" = "1" ]; then
-    TRAIN_FLAGS="$TRAIN_FLAGS --enable_depth"
-fi
-if [ "${TRAFFIC_STAGE:-0}" -gt 0 ]; then
-    TRAIN_FLAGS="$TRAIN_FLAGS --traffic_stage $TRAFFIC_STAGE"
+if [ "$MARL_MODE" = "1" ]; then
+    TRAIN_FLAGS="$TRAIN_FLAGS --num_agents $MARL_NUM_AGENTS --marl_stage $MARL_STAGE --unarbitrated_prob $MARL_UNARBITRATED_PROB --enable_depth"
+else
+    if [ "$ENABLE_DEPTH" = "1" ]; then
+        TRAIN_FLAGS="$TRAIN_FLAGS --enable_depth"
+    fi
+    if [ "${TRAFFIC_STAGE:-0}" -gt 0 ]; then
+        TRAIN_FLAGS="$TRAIN_FLAGS --traffic_stage $TRAFFIC_STAGE"
+    fi
 fi
 if [ -n "$WARM_START_CKPT" ]; then
     TRAIN_FLAGS="$TRAIN_FLAGS --warm_start_policy $WARM_START_CKPT"
@@ -247,11 +310,11 @@ if [ "$RESET_DEPTH_WEIGHTS" = "1" ]; then
 fi
 
 # Pane 0: Start the actual training, pipe output to tee so it logs AND shows on screen
-tmux send-keys -t training:0.0 "$ENV_EXPORTS /home/arika/IsaacLab/isaaclab.sh -p arcproLab/scripts/train_skrl.py --num_envs 48 --headless --enable_cameras --total_timesteps 5000000 $TRAIN_FLAGS 2>&1 | tee $LOG_FILE; echo 'Training process finished with exit code '\$?; bash" C-m
+tmux send-keys -t training:0.0 "$ENV_EXPORTS /home/arika/IsaacLab/isaaclab.sh -p $TRAIN_SCRIPT --num_envs $NUM_ENVS --headless --enable_cameras --total_timesteps 5000000 $TRAIN_FLAGS 2>&1 | tee $LOG_FILE; echo 'Training process finished with exit code '\$?; bash" C-m
 
 # Pane 1: Split vertically and start the autonomous self-healing sentinel with explicit log paths
 tmux split-window -t training:0 -v
 tmux send-keys -t training:0.1 "sleep 20 && ${SENTINEL_ENV}./venv/bin/python arcproLab/scripts/autonomous_sentinel.py --daemon --interval 30.0 --log-dir $LOG_SUBDIR --log-file $LOG_FILE" C-m
 
-echo "Started 48-env SKRL training (vision_mode=$VISION_MODE, multi_branch=$MULTI_BRANCH, go_signal=$ENABLE_GO_SIGNAL, intersection_server=$INTERSECTION_SERVER, enable_depth=$ENABLE_DEPTH, traffic_stage=$TRAFFIC_STAGE, log_dir=$LOG_SUBDIR) + autonomous sentinel in tmux."
+echo "Started ${NUM_ENVS}-env SKRL training (script=$TRAIN_SCRIPT, marl=$MARL_MODE, num_agents=$MARL_NUM_AGENTS, marl_stage=$MARL_STAGE, vision_mode=$VISION_MODE, multi_branch=$MULTI_BRANCH, go_signal=$ENABLE_GO_SIGNAL, intersection_server=$INTERSECTION_SERVER, enable_depth=$ENABLE_DEPTH, traffic_stage=$TRAFFIC_STAGE, log_dir=$LOG_SUBDIR) + autonomous sentinel in tmux."
 echo "Run 'tmux attach -t training' to view it live!"

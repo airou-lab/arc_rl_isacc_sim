@@ -114,6 +114,10 @@ def get_active_log_subdir(
     logs_dir = os.path.join(WORKSPACE_ROOT, "logs")
     branch_dir = os.path.join(logs_dir, f"{prefix}{tag}")
     m006_dir = os.path.join(logs_dir, f"{prefix}{tag}_m006_3loop")
+    m008_dir = os.path.join(logs_dir, f"{prefix}{tag}_m008_marl")
+    is_marl = os.environ.get("ARCPRO_MARL_NUM_AGENTS", "").strip() in ("2", "3")
+    if is_marl:
+        return m008_dir
     is_multi_branch = any(
         os.environ.get(k, "").strip().lower() in ("1", "true", "yes")
         for k in ("ARCPRO_THREE_LOOP_GRAPH", "ARCPRO_RANDOMIZE_TURN_TOKENS")
@@ -241,7 +245,7 @@ def check_process_status(
     except Exception:
         pass
     try:
-        cmd = ["pgrep", "-f", "[t]rain_skrl.py"]
+        cmd = ["pgrep", "-f", "[t]rain_(skrl|marl).py"]
         py_ok = subprocess.run(cmd, capture_output=True).returncode == 0
     except Exception:
         pass

@@ -1,11 +1,11 @@
 # ClearSet Codebase Map & RAG Query Guide
 clearset_version: '1.0'
 database: '.cs/cs_codebase.db'
-last_updated: '2026-12-02T18:24:26.581698+00:00Z'
-git_commit: '61f8d9530bb99c554783345bcb790cba05759479'
+last_updated: '2026-12-04T17:54:10.354572+00:00Z'
+git_commit: 'e9810e035f7a068d3c3e1573cda26a57ee98a474'
 stats:
-  total_indexed_files: 196
-  total_symbols: 1223
+  total_indexed_files: 208
+  total_symbols: 1378
 
 domain_tags:
   api:
@@ -14,7 +14,7 @@ domain_tags:
     sample_targets: ["tests/verify_rerouted_track.py"]
   config:
     category: 'config'
-    matching_entities: 11
+    matching_entities: 13
     sample_targets: ["arcproLab/policy_stack/agent/agent_env_wrapper.py", "arcproLab/policy_stack/agent/config.py", "arcproLab/policy_stack/tests/mock_env_utils.py", "arcproLab/policy_stack/envs/registry.py", "arcproLab/policy_stack/envs/__init__.py"]
   database:
     category: 'layer'
@@ -26,7 +26,7 @@ domain_tags:
     sample_targets: ["arcproLab/arcpro_robot_cfg.py", "arcproLab/scripts/test_intersection_crossing.py", "arcproLab/scripts/list_robot_joints.py", "arcpro_perception_bridge/ros2_node.py"]
   testing:
     category: 'layer'
-    matching_entities: 59
+    matching_entities: 63
     sample_targets: ["pytest.ini", "arcproLab/test_rewards.py", "arcproLab/policy_stack/pytest.ini", "arcproLab/policy_stack/tests/mock_env_utils.py", "arcproLab/policy_stack/tests/test_intersection_worker.py"]
 
 query_templates:

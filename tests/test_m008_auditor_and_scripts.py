@@ -1,0 +1,373 @@
+"""Pure-CPU contract tests for M008 MARL scripts, launcher integration, and 16x3 auditor."""
+
+from __future__ import annotations
+
+import ast
+import os
+import shutil
+import stat
+import subprocess
+import sys
+
+import pytest
+
+ROOT_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), ".."))
+ARCPRO_LAB_DIR = os.path.join(ROOT_DIR, "arcproLab")
+SCRIPTS_DIR = os.path.join(ARCPRO_LAB_DIR, "scripts")
+for _p in (ROOT_DIR, ARCPRO_LAB_DIR, SCRIPTS_DIR):
+    if _p not in sys.path:
+        sys.path.insert(0, _p)
+
+import m008_marl_auditor as m008_aud  # noqa: E402
+import play_marl  # noqa: E402
+import train_marl  # noqa: E402
+
+pytestmark = pytest.mark.cpu
+
+
+def test_m008_scripts_pure_cpu_imports_loc_budgets_and_eval_wrappers():
+    """Verify scripts import cleanly without Isaac Sim, stay under LOC limits, and disable aug in eval."""
+    forbidden = [m for m in sys.modules if m.startswith(("isaaclab", "omni", "pxr"))]
+    assert not forbidden, f"Sim modules leaked on CPU import: {forbidden}"
+
+    budgets = {
+        "train_marl.py": 360,
+        "play_marl.py": 260,
+        "m008_marl_auditor.py": 440,
+    }
+    for fname, limit in budgets.items():
+        fpath = os.path.join(SCRIPTS_DIR, fname)
+        with open(fpath, "r", encoding="utf-8") as fp:
+            src = fp.read()
+        n_lines = len(src.splitlines())
+        assert n_lines < limit, f"{fname} exceeded {limit} LOC budget: {n_lines}"
+
+        tree = ast.parse(src, filename=fpath)
+        # Top-level module statements must not import isaaclab/omni/pxr
+        for stmt in tree.body:
+            if isinstance(stmt, ast.Import):
+                for alias in stmt.names:
+                    assert not alias.name.startswith(("isaaclab", "omni", "pxr"))
+            elif isinstance(stmt, ast.ImportFrom) and stmt.module:
+                assert not stmt.module.startswith(("isaaclab", "omni", "pxr"))
+
+        if fname in ("play_marl.py", "m008_marl_auditor.py"):
+            calls = [
+                n for n in ast.walk(tree)
+                if isinstance(n, ast.Call)
+                and ((isinstance(n.func, ast.Name) and n.func.id == "SKRLMARLFlattenWrapper")
+                     or (isinstance(n.func, ast.Attribute) and n.func.attr == "SKRLMARLFlattenWrapper"))
+            ]
+            assert calls, f"Missing SKRLMARLFlattenWrapper call in {fname}"
+            for call in calls:
+                kw = {k.arg: k.value for k in call.keywords if k.arg is not None}
+                assert isinstance(kw.get("training"), ast.Constant) and kw["training"].value is False
+                assert isinstance(kw.get("augment"), ast.Constant) and kw["augment"].value is False
+
+
+def test_pass1_v2i_record_evaluator_4way_and_platoon():
+    good_4way = {
+        "kind": "four_way", "inter_car_collision": False, "crashed": False,
+        "gridlock_timeout": False, "settled_max_spd": 0.02, "overrun_wp": 4, "completed": True,
+    }
+    ok, reasons = m008_aud.evaluate_marl_v2i_record(good_4way)
+    assert ok and reasons == []
+
+    good_platoon = {
+        "kind": "platoon", "inter_car_collision": False, "crashed": False,
+        "gridlock_timeout": False, "settled_max_spd": 0.0, "overrun_wp": 0, "progress_m": 10.5,
+    }
+    ok_p, reasons_p = m008_aud.evaluate_marl_v2i_record(good_platoon)
+    assert ok_p and reasons_p == []
+
+    bad = dict(good_4way, inter_car_collision=True, gridlock_timeout=True, settled_max_spd=0.09, overrun_wp=15, completed=False)
+    ok_b, reasons_b = m008_aud.evaluate_marl_v2i_record(bad)
+    assert not ok_b
+    assert "inter_car_collision" in reasons_b
+    assert "gridlock_timeout" in reasons_b
+    assert "incomplete_junction" in reasons_b
+    assert any(r.startswith("unshielded_creep") for r in reasons_b)
+    assert any(r.startswith("overrun") for r in reasons_b)
+
+    ok_low_prog, reasons_low = m008_aud.evaluate_marl_v2i_record(dict(good_platoon, progress_m=5.0))
+    assert not ok_low_prog and any(r.startswith("low_progress") for r in reasons_low)
+
+
+def test_pass2_visual_yield_record_evaluator():
+    good_yield = {
+        "inter_car_collision": False, "crashed": False, "gridlock_timeout": False,
+        "completed": True, "was_yielding_agent": True, "saw_visible_conflict": True,
+        "min_spd_while_yielding": 0.08,
+    }
+    ok, reasons = m008_aud.evaluate_marl_visual_yield_record(good_yield)
+    assert ok and reasons == []
+
+    good_prio = dict(good_yield, was_yielding_agent=False, min_spd_while_yielding=0.55)
+    ok_p, reasons_p = m008_aud.evaluate_marl_visual_yield_record(good_prio)
+    assert ok_p and reasons_p == []
+
+    bad_no_yield = dict(good_yield, min_spd_while_yielding=0.35)
+    ok_b, reasons_b = m008_aud.evaluate_marl_visual_yield_record(bad_no_yield)
+    assert not ok_b and any(r.startswith("no_visual_yield") for r in reasons_b)
+
+    bad_gridlock = dict(good_yield, gridlock_timeout=True, completed=False)
+    ok_g, reasons_g = m008_aud.evaluate_marl_visual_yield_record(bad_gridlock)
+    assert not ok_g and "gridlock_timeout" in reasons_g and "incomplete_junction" in reasons_g
+
+
+def test_pass3_overtake_and_outer_hill_record_evaluator():
+    good_overtake = {
+        "kind": "overtake", "inter_car_collision": False, "crashed": False,
+        "overtake_completed": True, "returned_to_rhd": True, "linger_steps": 12, "oncoming_wait_ok": True,
+    }
+    ok_o, reasons_o = m008_aud.evaluate_marl_overtake_hill_record(good_overtake)
+    assert ok_o and reasons_o == []
+
+    bad_linger_onc = dict(good_overtake, linger_steps=32, oncoming_wait_ok=False)
+    ok_bl, reasons_bl = m008_aud.evaluate_marl_overtake_hill_record(bad_linger_onc)
+    assert not ok_bl
+    assert any(r.startswith("left_lane_linger") for r in reasons_bl)
+    assert "oncoming_wait_violation" in reasons_bl
+
+    bad_rhd = dict(good_overtake, overtake_completed=False, returned_to_rhd=False)
+    ok_br, reasons_br = m008_aud.evaluate_marl_overtake_hill_record(bad_rhd)
+    assert not ok_br and "overtake_incomplete" in reasons_br and "did_not_return_to_rhd" in reasons_br
+
+    good_hill = {
+        "kind": "outer_hill", "inter_car_collision": False, "crashed": False,
+        "progress_m": 18.4, "max_z_m": 2.48, "false_stop_steps": 5,
+    }
+    ok_h, reasons_h = m008_aud.evaluate_marl_overtake_hill_record(good_hill)
+    assert ok_h and reasons_h == []
+
+    bad_hill = dict(good_hill, progress_m=9.0, max_z_m=1.80, false_stop_steps=180)
+    ok_bh, reasons_bh = m008_aud.evaluate_marl_overtake_hill_record(bad_hill)
+    assert not ok_bh
+    assert any(r.startswith("hill_progress") for r in reasons_bh)
+    assert any(r.startswith("max_z") for r in reasons_bh)
+    assert any(r.startswith("false_ramp_stop") for r in reasons_bh)
+
+
+def test_summarize_m008_audit_enforces_obb_gridlock_vram_and_drift_gates():
+    passes = {
+        "pass1_v2i_server": {"pass_rate": 1.0, "inter_car_collisions": 0, "gridlock_timeouts": 0},
+        "pass2_visual_yield": {"pass_rate": 1.0, "inter_car_collisions": 0, "gridlock_timeouts": 0},
+        "pass3_overtake_and_hill": {"pass_rate": 1.0, "inter_car_collisions": 0, "gridlock_timeouts": 0},
+    }
+    ok = m008_aud.summarize_m008_audit(passes, peak_vram_mb=7200.0, vram_drift_mb=8.5)
+    assert ok["overall_passed"] is True
+    assert ok["vram_ok"] is True
+    assert ok["total_inter_car_collisions"] == 0
+    assert ok["total_gridlock_timeouts"] == 0
+    assert ok["composite_score"] == 1.0
+    for key in (
+        "overall_passed", "total_inter_car_collisions", "total_gridlock_timeouts",
+        "peak_vram_mb", "vram_drift_mb", "vram_ok",
+        "pass1_rate", "pass2_rate", "pass3_rate", "composite_score",
+    ):
+        assert key in ok
+
+    # OBB fail
+    p_obb = dict(passes, pass1_v2i_server={"pass_rate": 0.98, "inter_car_collisions": 1, "gridlock_timeouts": 0})
+    assert m008_aud.summarize_m008_audit(p_obb, peak_vram_mb=7200.0, vram_drift_mb=4.0)["overall_passed"] is False
+
+    # Gridlock fail
+    p_grid = dict(passes, pass2_visual_yield={"pass_rate": 0.98, "inter_car_collisions": 0, "gridlock_timeouts": 1})
+    s_grid = m008_aud.summarize_m008_audit(p_grid, peak_vram_mb=7200.0, vram_drift_mb=4.0)
+    assert s_grid["overall_passed"] is False and s_grid["total_gridlock_timeouts"] == 1
+
+    # VRAM > 10.5 GB fail
+    s_vram = m008_aud.summarize_m008_audit(passes, peak_vram_mb=10501.0, vram_drift_mb=4.0)
+    assert s_vram["overall_passed"] is False and s_vram["vram_ok"] is False
+
+    # VRAM drift >= 25 MB fail
+    s_drift_eq = m008_aud.summarize_m008_audit(passes, peak_vram_mb=7200.0, vram_drift_mb=25.0)
+    assert s_drift_eq["overall_passed"] is False and s_drift_eq["vram_ok"] is False
+    s_drift_hi = m008_aud.summarize_m008_audit(passes, peak_vram_mb=7200.0, vram_drift_mb=32.0)
+    assert s_drift_hi["overall_passed"] is False and s_drift_hi["vram_ok"] is False
+
+
+def test_train_play_and_auditor_arg_parsers_cpu():
+    tp = train_marl.build_arg_parser()
+    t_def = tp.parse_args([])
+    assert t_def.num_agents == 2
+    assert t_def.num_envs == 24
+    assert t_def.marl_stage == 1
+    assert t_def.unarbitrated_prob == pytest.approx(0.0)
+    assert t_def.enable_depth is True
+    assert t_def.total_timesteps == 5000000
+    assert t_def.vision_mode == "rgb"
+    assert t_def.log_suffix == "m008_marl"
+
+    t_s2 = tp.parse_args(["--num_agents", "3", "--marl_stage", "2"])
+    assert t_s2.num_envs == 16
+    assert t_s2.unarbitrated_prob == pytest.approx(0.5)
+
+    t_ovr = tp.parse_args([
+        "--num_agents", "3", "--num_envs", "12", "--marl_stage", "3",
+        "--unarbitrated_prob", "0.25", "--no-enable-depth",
+        "--warm_start_policy", "/tmp/m007.pt", "--reset_log_std", "-0.3",
+        "--vision_mode", "yuv", "--log_suffix", "stage3_exp",
+    ])
+    assert t_ovr.num_envs == 12
+    assert t_ovr.unarbitrated_prob == pytest.approx(0.25)
+    assert t_ovr.enable_depth is False
+    assert t_ovr.warm_start_policy == "/tmp/m007.pt"
+    assert t_ovr.reset_log_std == pytest.approx(-0.3)
+    assert t_ovr.vision_mode == "yuv"
+    assert t_ovr.log_suffix == "stage3_exp"
+    assert "ppo_skrl_" in train_marl.build_marl_log_dir("m008_marl")
+    assert "_m008_marl" in train_marl.build_marl_log_dir("m008_marl")
+
+    pp = play_marl.build_arg_parser()
+    p_def = pp.parse_args([])
+    assert p_def.num_envs == 1
+    assert p_def.num_agents == 3
+    assert p_def.marl_stage == 2
+    assert p_def.unarbitrated is False
+    assert p_def.camera_mode == "chase"
+    assert p_def.follow_agent == 0
+    assert p_def.max_steps is None
+
+    p_ovr = pp.parse_args([
+        "--checkpoint", "/tmp/agent.pt", "--num_envs", "2", "--num_agents", "2",
+        "--marl_stage", "3", "--unarbitrated", "--camera_mode", "top_down",
+        "--follow_agent", "1", "--max_steps", "300",
+    ])
+    assert p_ovr.checkpoint == "/tmp/agent.pt"
+    assert p_ovr.num_envs == 2 and p_ovr.num_agents == 2 and p_ovr.marl_stage == 3
+    assert p_ovr.unarbitrated is True and p_ovr.camera_mode == "top_down"
+    assert p_ovr.follow_agent == 1 and p_ovr.max_steps == 300
+
+    ap = m008_aud.build_arg_parser()
+    a_def = ap.parse_args(["--checkpoint", "/tmp/a.pt"])
+    assert a_def.checkpoint == ["/tmp/a.pt"]
+    assert a_def.pass1_steps == 1500 and a_def.pass2_steps == 1500 and a_def.pass3_steps == 1500
+
+
+def test_start_tmux_training_syntax_and_marl_vs_single_agent_routing(tmp_path):
+    script_src = os.path.join(ROOT_DIR, "start_tmux_training.sh")
+    syn = subprocess.run(["bash", "-n", script_src], capture_output=True, text=True)
+    assert syn.returncode == 0, f"Syntax check failed: {syn.stderr}"
+
+    # Run script in isolated tmp_path with mocked tmux/pkill/git so live sessions & logs are untouched
+    mock_bin = tmp_path / "bin"
+    mock_bin.mkdir()
+    tmux_log = tmp_path / "tmux_calls.log"
+    tmux_stub = mock_bin / "tmux"
+    tmux_stub.write_text(f"#!/bin/bash\necho \"$*\" >> {tmux_log}\nexit 0\n", encoding="utf-8")
+    tmux_stub.chmod(tmux_stub.stat().st_mode | stat.S_IXUSR)
+    for tool_name, out_line in (("pkill", ""), ("git", "test/marl-branch\n")):
+        st = mock_bin / tool_name
+        st.write_text(f"#!/bin/bash\n{f'printf {out_line!r}' if out_line else ''}\nexit 0\n", encoding="utf-8")
+        st.chmod(st.stat().st_mode | stat.S_IXUSR)
+
+    local_script = tmp_path / "start_tmux_training.sh"
+    shutil.copy2(script_src, local_script)
+    (tmp_path / "logs").mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith("ARCPRO_") and k != "TMUX"}
+    env["PATH"] = f"{mock_bin}:{env.get('PATH', '')}"
+
+    def _run_launcher(args: list[str]) -> str:
+        if tmux_log.exists():
+            tmux_log.unlink()
+        res = subprocess.run(["bash", str(local_script), *args], cwd=tmp_path, env=env, capture_output=True, text=True)
+        assert res.returncode == 0, f"Launcher failed for {args}: {res.stderr}\n{res.stdout}"
+        return tmux_log.read_text(encoding="utf-8")
+
+    # 1. Single-agent default preservation
+    out_sa = _run_launcher([])
+    assert "arcproLab/scripts/train_skrl.py --num_envs 48 --headless --enable_cameras --total_timesteps 5000000 --vision_mode rgb" in out_sa
+    assert "--log-dir logs/ppo_skrl_test_marl-branch " in out_sa
+    assert "ARCPRO_MARL" not in out_sa
+
+    # 2. Single-agent M007 traffic mode preservation
+    out_m7 = _run_launcher(["--enable_depth", "--traffic_stage", "3"])
+    assert "arcproLab/scripts/train_skrl.py --num_envs 48" in out_m7
+    assert "--enable_depth --traffic_stage 3" in out_m7
+    assert "--log-dir logs/ppo_skrl_test_marl-branch_m007_traffic " in out_m7
+
+    # 3. MARL Stage 1 (N=2 -> NUM_ENVS=24, unarbitrated_prob=0.0)
+    out_m1 = _run_launcher(["--marl"])
+    assert "arcproLab/scripts/train_marl.py --num_envs 24" in out_m1
+    assert "--log_suffix m008_marl --num_agents 2 --marl_stage 1 --unarbitrated_prob 0.0 --enable_depth" in out_m1
+    assert "export ARCPRO_MARL_NUM_AGENTS=2; export ARCPRO_MARL_STAGE=1; export ARCPRO_UNARBITRATED_PROB=0.0;" in out_m1
+    assert "--log-dir logs/ppo_skrl_test_marl-branch_m008_marl " in out_m1
+
+    # 4. MARL Stage 2 (N=3 -> NUM_ENVS=16, unarbitrated_prob=0.5) + warm-start
+    out_m2 = _run_launcher(["--marl", "--num_agents", "3", "--marl_stage", "2", "--warm_start", "/tmp/m007.pt"])
+    assert "arcproLab/scripts/train_marl.py --num_envs 16" in out_m2
+    assert "--num_agents 3 --marl_stage 2 --unarbitrated_prob 0.5 --enable_depth --warm_start_policy /tmp/m007.pt" in out_m2
+    assert "ARCPRO_MARL_NUM_AGENTS=3 ARCPRO_MARL_STAGE=2 ARCPRO_UNARBITRATED_PROB=0.5" in out_m2
+    assert "--traffic_stage" not in out_m2
+
+    # 5. MARL Stage 3 explicit unarbitrated_prob override
+    out_m3 = _run_launcher(["--marl", "--num_agents", "3", "--marl_stage", "3", "--unarbitrated_prob", "0.25"])
+    assert "arcproLab/scripts/train_marl.py --num_envs 16" in out_m3
+    assert "--num_agents 3 --marl_stage 3 --unarbitrated_prob 0.25" in out_m3
+
+
+def test_train_marl_warmstart_18d_to_24d_and_resume_adam_reset(tmp_path):
+    """Verify train_marl._apply_checkpoint_and_resets loads 108D Actor, zero-pads 18D->24D Critic, and resets log_std."""
+    import gymnasium as gym
+    import torch
+    from agents.skrl_models import ARCProActor, ARCProCritic
+    from agents.telemetry_ppo import PPO_DEFAULT_CONFIG, TelemetryPPO
+    from skrl.memories.torch import RandomMemory
+
+    torch.manual_seed(7)
+    obs_108 = gym.spaces.Box(-float("inf"), float("inf"), shape=(25132,))
+    act_2 = gym.spaces.Box(-1.0, 1.0, shape=(2,))
+    state_18 = gym.spaces.Box(-float("inf"), float("inf"), shape=(18,))
+    state_24 = gym.spaces.Box(-float("inf"), float("inf"), shape=(24,))
+
+    src_actor = ARCProActor(obs_108, act_2, device="cpu", equivariant=True)
+    src_critic = ARCProCritic(state_18, act_2, device="cpu")
+    with torch.no_grad():
+        src_actor.log_std_parameter.fill_(-1.4)
+        src_critic.critic_head[0].weight.normal_(0.0, 0.2)
+    m007_ckpt = tmp_path / "m007_agent.pt"
+    torch.save({"policy": src_actor.state_dict(), "value": src_critic.state_dict()}, m007_ckpt)
+
+    dst_actor = ARCProActor(obs_108, act_2, device="cpu", equivariant=True)
+    dst_critic = ARCProCritic(state_24, act_2, device="cpu")
+    cfg = dict(PPO_DEFAULT_CONFIG, rollouts=2, mini_batches=2, value_preprocessor=False)
+    cfg["experiment"] = dict(PPO_DEFAULT_CONFIG["experiment"], write_interval=0, checkpoint_interval=0)
+    agent = TelemetryPPO(
+        models={"policy": dst_actor, "value": dst_critic},
+        memory=RandomMemory(memory_size=2, num_envs=4, device="cpu"),
+        cfg=cfg,
+        observation_space=obs_108,
+        action_space=act_2,
+        state_space=state_24,
+        device="cpu",
+        num_envs=4,
+    )
+
+    ws_args = train_marl.build_arg_parser().parse_args(["--warm_start_policy", str(m007_ckpt)])
+    train_marl._apply_checkpoint_and_resets(agent, ws_args, lr=3e-4, device="cpu")
+    assert torch.allclose(agent.policy.log_std_parameter, torch.full((2,), -0.5))
+    assert float(agent.value.critic_head[0].weight[:, 18:24].abs().max().item()) == 0.0
+
+    x18 = torch.randn((4, 18))
+    x24 = torch.cat([x18, torch.randn((4, 6))], dim=-1)
+    with torch.no_grad():
+        v18 = src_critic.compute({"states": x18})[0]
+        v24 = agent.value.compute({"states": x24})[0]
+    assert (v24 - v18).abs().max().item() < 1e-6
+
+    # Verify --resume + --reset_log_std clears Adam exp_avg/exp_avg_sq on log_std_parameter
+    loss = agent.policy.log_std_parameter.pow(2).sum()
+    loss.backward()
+    agent.policy_optimizer.step()
+    assert agent.policy_optimizer.state[agent.policy.log_std_parameter]["exp_avg"].abs().sum().item() > 0.0
+    resume_ckpt = tmp_path / "marl_resume.pt"
+    torch.save({name: mod.state_dict() for name, mod in agent.checkpoint_modules.items()}, resume_ckpt)
+
+    res_args = train_marl.build_arg_parser().parse_args(["--resume", str(resume_ckpt), "--reset_log_std", "-0.25"])
+    train_marl._apply_checkpoint_and_resets(agent, res_args, lr=3e-4, device="cpu")
+    assert torch.allclose(agent.policy.log_std_parameter, torch.full((2,), -0.25))
+    p_state = agent.policy_optimizer.state[agent.policy.log_std_parameter]
+    assert p_state["exp_avg"].abs().sum().item() == 0.0
+    assert p_state["exp_avg_sq"].abs().sum().item() == 0.0
+

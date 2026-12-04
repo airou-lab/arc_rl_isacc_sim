@@ -279,6 +279,14 @@ class SKRLMARLFlattenWrapper(Wrapper):
         info["critic_states"] = prev_critic if prev_critic is not None else next_critic
         rew_flat = self._stack_scalar_field(rewards, torch.float32)
         term_flat, trunc_flat = self._map_dones(terminated, truncated, info)
+        extras = getattr(self._unwrapped, "extras", None) or {}
+        for dst_key, src_key in (
+            ("speed_mps", "speed"), ("dist_white", "dist_white"), ("dist_yellow", "dist_yellow"),
+            ("track_wp_delta", "track_wp_delta"), ("reward_wp_delta_step", "reward_wp_delta_step"),
+        ):
+            val = extras.get(src_key, info.get(dst_key))
+            if isinstance(val, torch.Tensor):
+                info[dst_key] = val.detach().reshape(-1)
         self._step_counter += 1
         if self._step_counter % 50 == 0:
             gc.collect()

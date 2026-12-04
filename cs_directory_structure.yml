@@ -1,6 +1,6 @@
 # ClearSet Codebase Directory Structure & Architectural Layout
 clearset_version: '1.0'
-last_updated: '2026-12-02T18:24:26.582049+00:00Z'
+last_updated: '2026-12-04T17:54:10.354805+00:00Z'
 root: '.'
 
 directories:
@@ -11,7 +11,7 @@ directories:
   arcproLab/agents:
     layer: 'database'
     tags: ["database"]
-    primary_files: ["arcproLab/agents/README.md", "arcproLab/agents/skrl_models.py", "arcproLab/agents/telemetry_ppo.py", "arcproLab/agents/skrl_wrappers.py"]
+    primary_files: ["arcproLab/agents/README.md", "arcproLab/agents/skrl_models.py", "arcproLab/agents/telemetry_ppo.py", "arcproLab/agents/skrl_marl_wrapper.py", "arcproLab/agents/skrl_wrappers.py"]
   arcproLab/mdp:
     layer: 'config'
     tags: ["config"]

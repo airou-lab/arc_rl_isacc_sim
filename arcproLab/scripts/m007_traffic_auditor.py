@@ -432,8 +432,13 @@ def _run_pass1_24route_stage_c(
     obs = _refresh_sim_obs(env, base_env)
 
     total_hold = int(dwell_steps) + int(conflict_hold_steps)
-    settle_steps = min(DEFAULT_SETTLE_STEPS, max(1, total_hold // 2))
+    settle_steps = (
+        min(DEFAULT_SETTLE_STEPS, max(1, total_hold // 2))
+        if shield_on
+        else max(DEFAULT_SETTLE_STEPS, 110)
+    )
     edge_end_idx = [int(graph.route_edge_end_idx[int(rid)]) for rid in route_ids.tolist()]
+    handoff_idx = [int(graph.route_handoff_idx[int(rid)]) for rid in route_ids.tolist()]
 
     red_steps = [0] * num_envs
     blocker_cleared = [False] * num_envs
@@ -445,6 +450,7 @@ def _run_pass1_24route_stage_c(
     post_release_max_spd = [0.0] * num_envs
     post_release_steps = [0] * num_envs
     max_red_wp = [0] * num_envs
+    final_wp = [0] * num_envs
     crashed = [False] * num_envs
     obb_coll = [False] * num_envs
     completed = [False] * num_envs
@@ -482,6 +488,7 @@ def _run_pass1_24route_stage_c(
                 if bool(term_cpu[r]):
                     crashed[r] = True
                     continue
+                final_wp[r] = int(wp_cpu[r])
                 if int(jc_cpu[r]) >= 1:
                     completed[r] = True
                 if go_cpu[r] <= 0.5:
@@ -532,6 +539,8 @@ def _run_pass1_24route_stage_c(
             "settled_max_spd": round(settled_max_spd[r], 4),
             "mean_red_raw_drive": round(red_drive_sum[r] / max(1, red_steps[r]), 4),
             "overrun_wp": max_red_wp[r] - edge_end_idx[r],
+            "final_wp": final_wp[r],
+            "handoff_wp": handoff_idx[r],
             "post_release_max_spd": round(post_release_max_spd[r], 4),
             "completed": completed[r],
         }
@@ -878,7 +887,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     parser.add_argument("--dwell_sec", type=float, default=1.2)
     parser.add_argument("--conflict_hold_sec", type=float, default=0.6)
-    parser.add_argument("--pass1_steps", type=int, default=1000)
+    parser.add_argument("--pass1_steps", type=int, default=1500)
     parser.add_argument("--pass2_steps", type=int, default=900)
     parser.add_argument("--pass3_steps", type=int, default=2000)
     parser.add_argument(
