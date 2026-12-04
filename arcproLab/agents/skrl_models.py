@@ -54,6 +54,10 @@ except ImportError:
         ACTION_MIRROR_SIGNS = (-1.0, 1.0)
         ACTOR_MASKED_TELEMETRY_INDICES = (5, 6, 8, 9, 11)
 
+MARL_CRITIC_EXTRA_DIM: int = 6
+MARL_CRITIC_MIRROR_SIGNS: tuple[float, ...] = (1.0, 1.0, -1.0, 1.0, 1.0, 1.0)
+CRITIC_MARL_DIM: int = TELEMETRY_DIM + CRITIC_TRAFFIC_DIM + MARL_CRITIC_EXTRA_DIM
+
 _SKRL_V2 = version.parse(getattr(skrl, "__version__", "1.0.0")) >= version.parse(
     "2.0.0"
 )
@@ -844,7 +848,7 @@ class ARCProCritic(DeterministicMixin, Model):
         if telemetry_dim is None:
             obs_shape = getattr(observation_space, "shape", None)
             obs_dim = int(obs_shape[0]) if obs_shape and len(obs_shape) == 1 else 0
-            if obs_dim == TELEMETRY_DIM + CRITIC_TRAFFIC_DIM:
+            if TELEMETRY_DIM <= obs_dim < 64:
                 self.telemetry_dim = obs_dim
             else:
                 self.telemetry_dim = TELEMETRY_DIM
@@ -852,7 +856,7 @@ class ARCProCritic(DeterministicMixin, Model):
             self.telemetry_dim = int(telemetry_dim)
         self.num_visual_features = 25088
 
-        # Privileged Critic Head (12D base telemetry, or 18D when M007 Phase 03 traffic slots enabled)
+        # Privileged Critic Head (12D base, 18D M007 traffic, or 24D M008 CTDE MARL)
         self.critic_head = nn.Sequential(
             nn.Linear(self.telemetry_dim, 256),
             nn.ReLU(),
@@ -894,10 +898,12 @@ class ARCProCritic(DeterministicMixin, Model):
         ]
         if self.telemetry_dim > TELEMETRY_DIM:
             extra = self.telemetry_dim - TELEMETRY_DIM
-            traffic_signs = list(CRITIC_TRAFFIC_MIRROR_SIGNS)
-            while len(traffic_signs) < extra:
-                traffic_signs.append(1.0)
-            mirror_signs_list.extend(traffic_signs[:extra])
+            extra_signs = list(CRITIC_TRAFFIC_MIRROR_SIGNS) + list(
+                MARL_CRITIC_MIRROR_SIGNS
+            )
+            while len(extra_signs) < extra:
+                extra_signs.append(1.0)
+            mirror_signs_list.extend(extra_signs[:extra])
             min_var_list.extend([0.25] * extra)
         self.register_buffer(
             "telemetry_mirror_signs",
@@ -941,43 +947,50 @@ class ARCProCritic(DeterministicMixin, Model):
         unexpected_keys: list[str],
         error_msgs: list[str],
     ) -> None:
-        """Preserve default running stats on legacy checkpoints, zero-pad 12D->18D traffic warm-starts,
-        and zero untrained Kaiming weights on collapsed curriculum slots (go_signal, goal_dist).
+        """Preserve default running stats on legacy checkpoints, zero-pad narrower C_old->C_new
+        warm-starts (e.g., 12D->18D, 12D->24D, 18D->24D), and zero collapsed slots (1, 2).
         """
         w_key = f"{prefix}critic_head.0.weight"
         mean_key = f"{prefix}obs_running_mean"
         var_key = f"{prefix}obs_running_var"
         if (
-            self.telemetry_dim > TELEMETRY_DIM
-            and w_key in state_dict
+            w_key in state_dict
+            and isinstance(state_dict[w_key], torch.Tensor)
             and state_dict[w_key].ndim == 2
-            and state_dict[w_key].shape[1] == TELEMETRY_DIM
+            and isinstance(self.critic_head[0], nn.Linear)
             and self.critic_head[0].weight.shape[1] == self.telemetry_dim
         ):
             src_w = state_dict[w_key]
-            padded_w = torch.zeros(
-                (src_w.shape[0], self.telemetry_dim),
-                device=src_w.device,
-                dtype=src_w.dtype,
-            )
-            padded_w[:, :TELEMETRY_DIM].copy_(src_w)
-            state_dict[w_key] = padded_w
-            if mean_key in state_dict and state_dict[mean_key].numel() == TELEMETRY_DIM:
-                padded_m = torch.zeros(
-                    self.telemetry_dim,
-                    device=state_dict[mean_key].device,
-                    dtype=state_dict[mean_key].dtype,
+            c_old = int(src_w.shape[1])
+            if (
+                TELEMETRY_DIM <= c_old < self.telemetry_dim
+                and src_w.shape[0] == self.critic_head[0].weight.shape[0]
+            ):
+                padded_w = torch.zeros(
+                    (src_w.shape[0], self.telemetry_dim),
+                    device=src_w.device,
+                    dtype=src_w.dtype,
                 )
-                padded_m[:TELEMETRY_DIM].copy_(state_dict[mean_key])
-                state_dict[mean_key] = padded_m
-            if var_key in state_dict and state_dict[var_key].numel() == TELEMETRY_DIM:
-                padded_v = torch.ones(
-                    self.telemetry_dim,
-                    device=state_dict[var_key].device,
-                    dtype=state_dict[var_key].dtype,
-                )
-                padded_v[:TELEMETRY_DIM].copy_(state_dict[var_key])
-                state_dict[var_key] = padded_v
+                padded_w[:, :c_old].copy_(src_w)
+                state_dict[w_key] = padded_w
+                if mean_key in state_dict and state_dict[mean_key].numel() == c_old:
+                    src_m = state_dict[mean_key]
+                    padded_m = torch.zeros(
+                        self.telemetry_dim,
+                        device=src_m.device,
+                        dtype=src_m.dtype,
+                    )
+                    padded_m[:c_old].copy_(src_m.reshape(-1))
+                    state_dict[mean_key] = padded_m
+                if var_key in state_dict and state_dict[var_key].numel() == c_old:
+                    src_v = state_dict[var_key]
+                    padded_v = torch.ones(
+                        self.telemetry_dim,
+                        device=src_v.device,
+                        dtype=src_v.dtype,
+                    )
+                    padded_v[:c_old].copy_(src_v.reshape(-1))
+                    state_dict[var_key] = padded_v
 
         legacy_stat_defaults = {
             mean_key: (self.obs_running_mean, 0.0),
@@ -1053,6 +1066,13 @@ class ARCProCritic(DeterministicMixin, Model):
                     vec = base_12
             elif d > self.telemetry_dim:
                 vec = state[:, -self.telemetry_dim :]
+            elif d < self.telemetry_dim:
+                pad = torch.zeros(
+                    (state.shape[0], self.telemetry_dim - d),
+                    device=state.device,
+                    dtype=state.dtype,
+                )
+                vec = torch.cat([state, pad], dim=-1)
             else:
                 vec = state
         return vec
