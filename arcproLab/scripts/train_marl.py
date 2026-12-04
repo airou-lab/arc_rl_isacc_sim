@@ -111,7 +111,7 @@ def _apply_checkpoint_and_resets(agent: Any, args_cli: argparse.Namespace, lr: f
 
     is_fresh = bool(args_cli.fresh) or not bool(args_cli.resume)
     if args_cli.warm_start_policy:
-        print(f"[MARLTrain] Warm-starting from: {args_cli.warm_start_policy}")
+        print(f"[MARLTrain] Warm-starting from: {args_cli.warm_start_policy}", flush=True)
         ckpt = torch.load(args_cli.warm_start_policy, map_location=device, weights_only=False)
         models_sub = ckpt.get("models") if isinstance(ckpt, dict) and isinstance(ckpt.get("models"), dict) else {}
         policy_sd = ckpt.get("policy", models_sub.get("policy", ckpt)) if isinstance(ckpt, dict) else ckpt
@@ -119,14 +119,14 @@ def _apply_checkpoint_and_resets(agent: Any, args_cli: argparse.Namespace, lr: f
         missing, unexpected = agent.policy.load_state_dict(policy_sd, strict=False)
         if args_cli.warm_start_critic and value_sd is not None:
             v_miss, v_unexp = agent.value.load_state_dict(value_sd, strict=False)
-            print(f"[MARLTrain] Critic warm-start loaded (dim={agent.value.telemetry_dim}, missing={len(v_miss)}, unexpected={len(v_unexp)}).")
+            print(f"[MARLTrain] Critic warm-start loaded (dim={agent.value.telemetry_dim}, missing={len(v_miss)}, unexpected={len(v_unexp)}).", flush=True)
         reset_val = float(args_cli.reset_log_std) if args_cli.reset_log_std is not None else -0.5
         if hasattr(agent.policy, "log_std_parameter"):
             with torch.no_grad():
                 agent.policy.log_std_parameter.data.fill_(reset_val)
-        print(f"[MARLTrain] Policy warm-start loaded (missing={len(missing)}, unexpected={len(unexpected)}, log_std={reset_val:.2f}).")
+        print(f"[MARLTrain] Policy warm-start loaded (missing={len(missing)}, unexpected={len(unexpected)}, log_std={reset_val:.2f}).", flush=True)
     elif not is_fresh and args_cli.resume:
-        print(f"[MARLTrain] Resuming checkpoint: {args_cli.resume}")
+        print(f"[MARLTrain] Resuming checkpoint: {args_cli.resume}", flush=True)
         agent.load(args_cli.resume)
         if args_cli.reset_log_std is not None and hasattr(agent.policy, "log_std_parameter"):
             with torch.no_grad():
@@ -138,7 +138,7 @@ def _apply_checkpoint_and_resets(agent: Any, args_cli: argparse.Namespace, lr: f
                 for pg in opt.param_groups:
                     pg["lr"] = lr
     else:
-        print("[MARLTrain] Starting fresh MARL CTDE training.")
+        print("[MARLTrain] Starting fresh MARL CTDE training.", flush=True)
 
     if args_cli.reset_depth_weights and getattr(agent.policy, "depth_bins", 0) > 0:
         base_in = int(agent.policy.num_keypoints) * 2 + int(agent.policy.num_telemetry)
@@ -238,13 +238,21 @@ def main(argv: Sequence[str] | None = None) -> int:
         _apply_checkpoint_and_resets(agent, args_cli, cfg_ppo["learning_rate"], device)
         print(
             f"[MARLTrain] stage={args_cli.marl_stage}, E={args_cli.num_envs}, N={args_cli.num_agents} "
-            f"(B={env.num_envs}), unarb={args_cli.unarbitrated_prob:.2f}, dir={cfg_ppo['experiment']['directory']}"
+            f"(B={env.num_envs}), unarb={args_cli.unarbitrated_prob:.2f}, dir={cfg_ppo['experiment']['directory']}",
+            flush=True,
         )
         SequentialTrainer(
             cfg={"timesteps": int(args_cli.total_timesteps), "disable_progressbar": True}, env=env, agents=agent
         ).train()
         env.close()
         return 0
+    except Exception:
+        import traceback
+
+        traceback.print_exc()
+        sys.stdout.flush()
+        sys.stderr.flush()
+        return 1
     finally:
         simulation_app.close()
 

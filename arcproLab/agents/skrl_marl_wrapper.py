@@ -34,7 +34,9 @@ def _infer_critic_dim(env: Any, unwrapped: Any, cfg: Any, num_agents: int, overr
         return int(shape[-1])
     if shape and len(shape) == 1 and int(shape[0]) > 0:
         d = int(shape[0])
-        return d // num_agents if (num_agents > 1 and d % num_agents == 0 and (d // num_agents) in (12, 18, 24)) else d
+        if num_agents > 1 and d > CRITIC_MARL_DIM and d % num_agents == 0 and (d // num_agents) in (12, 18, 24):
+            return d // num_agents
+        return d
     return CRITIC_MARL_DIM
 
 
@@ -68,6 +70,11 @@ class SKRLMARLFlattenWrapper(Wrapper):
 
     @property
     def num_agents(self) -> int:
+        # Batch-stacked (E * N) interface appears single-agent to skrl SequentialTrainer.
+        return 1
+
+    @property
+    def fleet_num_agents(self) -> int:
         return self._num_agents
 
     @property

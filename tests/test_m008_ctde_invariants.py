@@ -398,12 +398,17 @@ def test_skrl_marl_wrapper_stacking_ping_pong_actor_isolation_and_equivariance()
     w_tel = SKRLMARLFlattenWrapper(env_tel, training=False, augment=False)
     assert w_tel.observation_space.shape == (12,)
     assert w_tel.state_space.shape == (24,)
-    assert w_tel.num_envs == B and w_tel.base_num_envs == E and w_tel.num_agents == N
+    assert w_tel.num_envs == B and w_tel.base_num_envs == E and w_tel.num_agents == 1 and w_tel.fleet_num_agents == N
     o0, i0 = w_tel.reset()
     o1, _, _, _, i1 = w_tel.step(torch.zeros((B, 2)))
     assert o0.shape == (B, 12) and o1.shape == (B, 12)
     assert o0.data_ptr() != o1.data_ptr()
     assert i0["critic_states"].data_ptr() != i1["next_critic_states"].data_ptr()
+
+    # Regression: N=2 with per-agent state_space=(24,) must keep 24D (not 24 // 2 == 12)
+    env_n2 = _MockDirectMARLEnv(num_envs=E, num_agents=2, enable_cameras=False, enable_depth=False, critic_dim=24)
+    w_n2 = SKRLMARLFlattenWrapper(env_n2, training=False, augment=False)
+    assert w_n2.state_space.shape == (24,) and w_n2.num_agents == 1 and w_n2.fleet_num_agents == 2
 
     env_rgb = _MockDirectMARLEnv(num_envs=E, num_agents=N, enable_cameras=True, enable_depth=False)
     w_rgb = SKRLMARLFlattenWrapper(env_rgb, training=False, augment=False)
