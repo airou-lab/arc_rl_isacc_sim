@@ -1,11 +1,11 @@
 # ClearSet Codebase Map & RAG Query Guide
 clearset_version: '1.0'
 database: '.cs/cs_codebase.db'
-last_updated: '2026-12-04T17:54:10.354572+00:00Z'
-git_commit: 'e9810e035f7a068d3c3e1573cda26a57ee98a474'
+last_updated: '2026-12-04T18:09:11.235082+00:00Z'
+git_commit: '24d9e219a1b75940a8a1b6640d065ff90105c431'
 stats:
   total_indexed_files: 208
-  total_symbols: 1378
+  total_symbols: 1379
 
 domain_tags:
   api:

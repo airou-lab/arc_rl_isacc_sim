@@ -2,11 +2,11 @@
 
 ## Active Execution State
 - **MILESTONE**: M008: Camera-Only Asymmetric MARL
-- **Phase**: Phase 04: Stage 1 24x2 V2I MARL Training Launch
-- **Task**: Certified M007 Stage C champion agent_375000.pt (score=0.9167, 0/72 OBB collisions: Pass1 20/24 83.3% Shield-OFF with 8/8 LEFT & 7/8 STRAIGHT, Pass2 24/24 100.0% static/IDM lead, Pass3 22/24 91.7% OUTER 3D hills, PeakVRAM 5722MB; 12-min headed Stage C run 6140 steps / 0 resets / 0.75cm mean |LatErr|). Completed full M008 Phases 01-04 stack via ClearSet swarms (GoSignalManager(E,N), marl_fleet_core.py, ARCProDirectMARLEnv + multi-TiledCamera, marl_rewards.py with Stage 2 visual yield & Stage 3 2-phase overtaking, 24D Critic zero-shock warm-start + SKRLMARLFlattenWrapper, train_marl.py, play_marl.py, m008_marl_auditor.py, and MARL-safe autonomous_sentinel.py). Verified 128/128 pytest -m cpu passing and 200-step 16x3=48-tile GPU smoke pass. Launching Stage 1 MARL (24x2=48 tiles) warm-started from agent_375000.pt.
-- **Next Todo**: 1) Monitor Stage 1 MARL training (24x2=48 tiles, V2I Server-ON, double-yellow lethal) in tmux training and verify checkpoints in logs/ppo_skrl_rollback_clean-baseline_m008_marl/ via checkpoint_probe.py --equivariant --json; 2) Once Stage 1 stabilizes (zero OBB collisions, strong multi-car junction completions), promote to Stage 2 (16x3=48 tiles, --marl_stage 2 --unarbitrated_prob 0.5) for mixed V2I + Pure-Camera visual yielding, then Stage 3 gated straightaway overtaking; 3) Run headless 3-pass m008_marl_auditor.py gate to certify M008 -> M005.5.
-- **Checkpoint Timestamp**: 2026-12-04T17:54:26.093156+00:00Z
-- **Git Commit**: e9810e035f7a068d3c3e1573cda26a57ee98a474
+- **Phase**: Phase 04: Live Stage 1 24x2 V2I MARL Training (20261204-120541)
+- **Task**: Production M008 Stage 1 MARL (24x2=48 tiles, V2I Server-ON, double-yellow lethal, warm-started from certified M007 champion agent_375000.pt with --reset_log_std -0.5) is LIVE and healthy in tmux training (run dir: logs/ppo_skrl_rollback_clean-baseline_m008_marl/20261204-120541/26-12-04_12-05-41-597055_TelemetryPPO/). Snapshot at Step 644: Rew 3438.4 (max 4172.6), Len 534 (max 572), Spd 0.49, WPs_cum 437, WPd_rew 1.00, VRAM 5978/12288 MiB (85% util), Sentinel Health OK. Fixed N=2 24D Critic inference & SKRL single-agent routing in 24d9e21; all 128/128 pytest -m cpu passing.
+- **Next Todo**: 1) Monitor live Stage 1 MARL run 20261204-120541 in tmux training (logs/skrl_phase1.log & logs/sentinel.log) and probe saved checkpoints (agent_25000.pt+) with checkpoint_probe.py --equivariant --json; 2) Once Stage 1 converges cleanly, promote to Stage 2 (16x3=48 tiles, --marl --num_agents 3 --marl_stage 2 --unarbitrated_prob 0.5) for mixed V2I + Pure-Camera visual yielding, then Stage 3 (--marl_stage 3) for gated straightaway overtaking; 3) Certify final M008 checkpoint via headless 3-pass m008_marl_auditor.py, then advance to Milestone M005.5.
+- **Checkpoint Timestamp**: 2026-12-04T18:09:30.165244+00:00Z
+- **Git Commit**: 24d9e219a1b75940a8a1b6640d065ff90105c431
 
 ## Persistent State Data Sources
 - **Turn Actions Database**: `.cs/cs_turns.db`
@@ -15,9 +15,9 @@
 - **Directory Structure**: `cs_directory_structure.yml`
 
 ## Recent Completed Actions
+- **FIX** [SUCCESS]: Fixed N=2 24D Critic dimension inference (_infer_critic_dim) and SKRLMARLFlattenWrapper.num_agents=1 single-agent trainer routing (commit 24d9e21), verified 128/128 pytest -m cpu + 70-step 24x2 GPU PPO update smoke test, and launched live production M008 Stage 1 MARL (24x2=48 tiles) in tmux training (run 20261204-120541): Step 644, Rew 3438.4 (max 4172.6), Len 534 (max 572), Spd 0.49, VRAM 5978 MiB, Sentinel Health OK.
 - **EXECUTION** [SUCCESS]: Completed calibrated M007 audit of agent_375000.pt (score 0.9167, 0/72 OBB collisions: Pass1 20/24 83.3%, Pass2 24/24 100%, Pass3 22/24 91.7%, 5722 MB VRAM), built M008 Phases 02-04 (ARCProDirectMARLEnv, marl_rewards, train_marl, play_marl, m008_marl_auditor, MARL sentinel & TelemetryPPO info wiring), passed 128/128 pytest -m cpu tests and 200-step 16x3=48-tile GPU smoke test.
 - **EXECUTION** [SUCCESS]: Build M008 Phase 02 ARCProMARLEnvCfg & ARCProDirectMARLEnv + multi-TiledCamera
-- **EXECUTION** [SUCCESS]: Build pure-CPU marl_rewards.py (Stage 2 visual yield + Stage 3 2-phase overtaking) + CPU tests
 
 ## Open Issues, Concerns & Learnings
 - **PITFALL** (M008 Phase 04 Stage 2 RHD Left-Arm Blind Spot & Stage 3 2-Phase Overtaking Guards): Stage 2 Pure-Camera: At d_to_bar<=0.40m, left-arm perpendicular traffic lies at 62-83 deg (outside +-57.5 deg RGB & +-42 deg depth); require 1.2-1.8m lead stagger for priority crossing spawns in four_way_conflict, gate unshielded_conflict_ttc_penalty on |cam_bearing|<=56 deg, and OR is_yielding_jct into holding_legally to prevent stagnation_termination / stationary_penalty. Stage 3 Gated Overtaking: Lifting only hit_yellow/wrong_lane at +0.41m triggers 5 fatal traps (MAX_LAT_ERR_DEFAULT=0.40m kill, opposite white curb at +0.64m, Frenet opp_in_lane RSS/TTC >-12pts/step suicide loop alongside stalled car, 1-step drop before return merge, and re-latching). Use one-shot 2-phase state machine (PASSING_LEFT -> RETURNING_RHD with 25-step ramp, max_lat_err=0.68m, hit_white lethal, target-peer-only exclusion from opp_in_lane/RSS/TTC while OBB stays lethal, linger penalty gated after return_timer>25).
