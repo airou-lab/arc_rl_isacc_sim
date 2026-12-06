@@ -28,7 +28,8 @@ def build_arg_parser(include_app_launcher: bool = True) -> argparse.ArgumentPars
     parser.add_argument("--num_agents", "--num-agents", dest="num_agents", type=int, default=3, choices=[2, 3], help="Agents per env.")
     parser.add_argument("--marl_stage", "--marl-stage", dest="marl_stage", type=int, default=2, choices=[1, 2, 3], help="M008 stage (1..3).")
     parser.add_argument("--unarbitrated", action="store_true", default=False, help="Enable Pure-Camera unarbitrated mode (go_signal=1.0).")
-    parser.add_argument("--camera_mode", "--camera-mode", dest="camera_mode", type=str, choices=["chase", "top_down", "static"], default="chase")
+    parser.add_argument("--camera_mode", "--camera-mode", dest="camera_mode", type=str, choices=["chase", "top_down", "overview", "static"], default="chase")
+    parser.add_argument("--spawn_mode", "--spawn-mode", dest="spawn_mode", type=str, choices=["default", "spread"], default="default", help="MARL spawn layout.")
     parser.add_argument("--follow_agent", "--follow-agent", dest="follow_agent", type=int, default=0, help="Agent slot index to follow.")
     parser.add_argument("--max_steps", "--max-steps", dest="max_steps", type=int, default=None, help="Optional step limit.")
     parser.add_argument("--vision_mode", "--vision-mode", dest="vision_mode", type=str, default="rgb", choices=["rgb", "yuv"])
@@ -65,10 +66,13 @@ def _resolve_checkpoint(checkpoint_arg: str | None) -> str | None:
     return max(matches, key=os.path.getmtime) if matches else checkpoint_arg
 
 
-def _update_tracking_camera(raw_env: Any, mode: str, follow_agent: int) -> None:
-    if mode == "static":
+def _update_tracking_camera(raw_env: Any, mode: str, follow_agent: int, *, init: bool = False) -> None:
+    if mode == "static" or (mode == "overview" and not init):
         return
     try:
+        if mode == "overview":
+            raw_env.sim.set_camera_view(eye=[-8.125, 2.34, 76.0], target=[-8.125, 2.44, 0.5])
+            return
         robot = raw_env.scene[f"robot_{follow_agent}"]
         pos, quat = robot.data.root_pos_w[0].cpu().numpy(), robot.data.root_quat_w[0].cpu().numpy()
         if mode == "top_down":
@@ -84,6 +88,34 @@ def _update_tracking_camera(raw_env: Any, mode: str, follow_agent: int) -> None:
         raw_env.sim.set_camera_view(eye=eye, target=target)
     except Exception:
         pass
+
+
+def _apply_spread_spawns(raw_env: Any, env: Any, num_envs: int, num_agents: int) -> Any:
+    import random
+    from mdp.track_graph import EDGE_NAMES
+
+    graph, ds = raw_env.graph, float(raw_env.graph.ds)
+    corridors = ((0, 1), (2, 3), (4, 5), (6, 7))
+    edges, toks, s_vals = [], [], []
+    for _ in range(num_envs):
+        e_row, t_row, s_row = [], [], []
+        for pair in random.sample(corridors, num_agents):
+            ed = random.choice(pair)
+            rid = ed * 3 + 1
+            end_i = int(graph.route_edge_end_idx[rid].item())
+            lo_i, hi_i = int(2.0 / ds), max(int(2.0 / ds) + 1, end_i - int(2.5 / ds))
+            valid = (graph.route_curvatures[rid, lo_i:hi_i].abs() < 0.35).nonzero(as_tuple=False).view(-1)
+            idx = lo_i + int(valid[random.randrange(len(valid))].item()) if valid.numel() > 0 else max(lo_i, end_i - int(3.0 / ds))
+            e_row.append(ed)
+            t_row.append(random.choice((-1.0, 0.0, 1.0)))
+            s_row.append(float(idx) * ds)
+        edges.append(e_row)
+        toks.append(t_row)
+        s_vals.append(s_row)
+    summary = ", ".join(f"agent_{i}={EDGE_NAMES[edges[0][i]]}@{s_vals[0][i]:.1f}m" for i in range(num_agents))
+    print(f"[MARLPlay] Spread spawn: {summary}", flush=True)
+    raw_obs, _ = raw_env.teleport_marl_fleet(edges, toks, s_vals)
+    return env._flatten_obs(raw_obs)
 
 
 def _extract_env0_agent_list(val: Any, num_agents: int, default: Any) -> list[Any]:
@@ -180,7 +212,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         _load_ckpt(agent, _resolve_checkpoint(args_cli.checkpoint), device)
 
         obs, _ = env.reset()
-        _update_tracking_camera(raw_env, args_cli.camera_mode, follow_idx)
+        if args_cli.spawn_mode == "spread":
+            obs = _apply_spread_spawns(raw_env, env, int(args_cli.num_envs), int(args_cli.num_agents))
+        _update_tracking_camera(raw_env, args_cli.camera_mode, follow_idx, init=True)
         step_count, total_steps = 0, 0
         while simulation_app.is_running():
             with torch.no_grad():
@@ -200,6 +234,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 )
             if done_env0:
                 step_count = 0
+                if args_cli.spawn_mode == "spread":
+                    obs = _apply_spread_spawns(raw_env, env, int(args_cli.num_envs), int(args_cli.num_agents))
                 _update_tracking_camera(raw_env, args_cli.camera_mode, follow_idx)
             if args_cli.max_steps is not None and total_steps >= int(args_cli.max_steps):
                 break
