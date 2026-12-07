@@ -302,9 +302,9 @@ class ARCProDirectMARLEnv(DirectMARLEnv):
         self._sync_fault_extras(
             go_signal=self._go_signal, inter_car_collision=fleet["inter_car_collision"], junction_completions=self.road_manager.agent_junction_completions,
             speed=sc["tel_speed"], dist_white=sc["dist_w"], dist_yellow=sc["dist_y"], track_wp_delta=self._cumulative_wp_index, reward_wp_delta_step=self._wp_delta,
-            lat_err=sc["lat_err"], jct_conflict_ttc_inv=fleet["jct_conflict_ttc_inv"], opp_in_lane=fleet["opp_in_lane"],
-            oncoming_clear_4p5m=sc["clear_5m"], wp_idx=sc["wp_idx"], pass_phase=self.overtake_sm.pass_phase,
-            overtake_completed=(self._overtake_out["overtake_complete_bonus"] > 0.0) if self._overtake_out else None,
+            lat_err=sc["lat_err"], jct_conflict_ttc_inv=fleet["jct_conflict_ttc_inv"], jct_conflict_cam_vis=sc["cam_vis"] & sc["in_sb_app"],
+            opp_in_lane=fleet["opp_in_lane"], d_gap_lead=fleet["d_gap_lead"], oncoming_clear_4p5m=sc["clear_5m"], wp_idx=sc["wp_idx"],
+            pass_phase=self.overtake_sm.pass_phase, overtake_completed=(self._overtake_out["overtake_complete_bonus"] > 0.0) if self._overtake_out else None,
         )
         return ({aid: self.fault_terminated[:, i] for i, aid in enumerate(self.possible_agents)}, {aid: (self.time_out_buf | self.innocent_truncated[:, i]) for i, aid in enumerate(self.possible_agents)})
 

@@ -13,6 +13,7 @@ env/
 *.npy
 *.pt
 *.png
+*.mp4
 
 
 

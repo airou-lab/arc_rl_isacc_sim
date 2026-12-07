@@ -76,7 +76,7 @@ def _update_tracking_camera(raw_env: Any, mode: str, follow_agent: int, *, init:
         robot = raw_env.scene[f"robot_{follow_agent}"]
         pos, quat = robot.data.root_pos_w[0].cpu().numpy(), robot.data.root_quat_w[0].cpu().numpy()
         if mode == "top_down":
-            eye = [float(pos[0]), float(pos[1]), float(pos[2]) + 4.5]
+            eye = [float(pos[0]), float(pos[1]) + 0.05, float(pos[2]) + 4.5]
             target = [float(pos[0]), float(pos[1]), float(pos[2])]
         else:
             w, x, y, z = float(quat[0]), float(quat[1]), float(quat[2]), float(quat[3])
@@ -179,7 +179,8 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     from isaaclab.app import AppLauncher
 
-    simulation_app = AppLauncher(args_cli).app
+    args_cli.enable_cameras = True
+    simulation_app, env = AppLauncher(args_cli).app, None
     try:
         import torch
         from agents.skrl_marl_wrapper import SKRLMARLFlattenWrapper
@@ -239,12 +240,13 @@ def main(argv: Sequence[str] | None = None) -> int:
                 _update_tracking_camera(raw_env, args_cli.camera_mode, follow_idx)
             if args_cli.max_steps is not None and total_steps >= int(args_cli.max_steps):
                 break
-        env.close()
         return 0
     except Exception:
         traceback.print_exc()
         return 1
     finally:
+        if env is not None:
+            env.close()
         simulation_app.close()
 
 

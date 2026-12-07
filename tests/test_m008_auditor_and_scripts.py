@@ -63,6 +63,19 @@ def test_m008_scripts_pure_cpu_imports_loc_budgets_and_eval_wrappers():
                 kw = {k.arg: k.value for k in call.keywords if k.arg is not None}
                 assert isinstance(kw.get("training"), ast.Constant) and kw["training"].value is False
                 assert isinstance(kw.get("augment"), ast.Constant) and kw["augment"].value is False
+        if fname == "m008_marl_auditor.py":
+            main_fn = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+            finally_blocks = [n.finalbody for n in ast.walk(main_fn) if isinstance(n, ast.Try) and n.finalbody]
+            assert any(
+                isinstance(c, ast.Call) and isinstance(c.func, ast.Attribute) and c.func.attr == "close"
+                and isinstance(c.func.value, ast.Name) and c.func.value.id == "env"
+                for fb in finally_blocks for stmt in fb for c in ast.walk(stmt)
+            ), "m008_marl_auditor.main must call env.close() inside finally:"
+
+    marl_env_path = os.path.join(ARCPRO_LAB_DIR, "arcpro_marl_env.py")
+    marl_env_src = open(marl_env_path, "r", encoding="utf-8").read()
+    assert len(marl_env_src.splitlines()) < 450, f"arcpro_marl_env.py exceeded 450 LOC budget: {len(marl_env_src.splitlines())}"
+    assert "jct_conflict_cam_vis=" in marl_env_src and "d_gap_lead=" in marl_env_src
 
 
 def test_pass1_v2i_record_evaluator_4way_and_platoon():
@@ -444,4 +457,374 @@ def test_m008_auditor_state_reads_stage_reset_hill_stations_and_stalled_holding(
     fake_agent = SimpleNamespace(act=lambda obs, timestep=0, timesteps=0: (torch.zeros((2, 2)), None, {"mean_actions": torch.zeros((2, 2))}))
     _, _, gl = m008_aud._rollout_pass(_FakeEnv(raw_g), raw_g, fake_agent, torch.zeros((2, 4)), 460, lambda *_: False)
     assert gl == [[False, True]]
+
+
+def test_m008_auditor_atomic_reset_freeze_prevents_post_reset_contamination():
+    """Verify _rollout_pass freezes env_e on term/trunc while recording terminal-step crash/obb."""
+    from types import SimpleNamespace
+
+    import torch
+
+    E, N = 2, 2
+    raw = SimpleNamespace(
+        num_envs=E,
+        possible_agents=["agent_0", "agent_1"],
+        extras={
+            "go_signal": torch.ones((E, N)),
+            "speed": torch.full((E, N), 0.5),
+            "inter_car_collision": torch.zeros((E, N), dtype=torch.bool),
+            "wp_idx": torch.zeros((E, N), dtype=torch.long),
+        },
+        fault_terminated=torch.zeros((E, N), dtype=torch.bool),
+        scene={},
+    )
+    called_steps: dict[tuple[int, int], list[int]] = {(e, i): [] for e in range(E) for i in range(N)}
+
+    class _ResetEnv:
+        def __init__(self) -> None:
+            self._t = 0
+
+        def step(self, _act: torch.Tensor):
+            self._t += 1
+            term = torch.zeros((E, N), dtype=torch.bool)
+            trunc = torch.zeros((E, N), dtype=torch.bool)
+            obb = torch.zeros((E, N), dtype=torch.bool)
+            fault = torch.zeros((E, N), dtype=torch.bool)
+            spd = torch.full((E, N), 0.5)
+            wp = torch.full((E, N), self._t, dtype=torch.long)
+            if self._t == 5:
+                # Env 0: agent 0 rear-ends innocent agent 1 -> atomic reset fires on step 5 (idx 4)
+                term[0, 0], trunc[0, 1] = True, True
+                obb[0, 0], obb[0, 1], fault[0, 0] = True, True, True
+                wp[0, 1] = 9000  # Post-_reset_idx teleported waypoint
+            elif self._t > 5:
+                # Env 0 post-reset garbage: stopped on green for 425 steps + bogus late fault/obb
+                spd[0, 1] = 0.0
+                wp[0, 1] = 9000 + self._t
+                if self._t == 20:
+                    obb[0, 1], fault[0, 1] = True, True
+            raw.extras.update({"speed": spd, "inter_car_collision": obb, "wp_idx": wp})
+            raw.fault_terminated = fault
+            return torch.zeros((E * N, 4)), torch.zeros((E * N, 1)), term.view(E * N, 1), trunc.view(E * N, 1), {}
+
+    fake_agent = SimpleNamespace(act=lambda obs, timestep=0, timesteps=0: (torch.zeros((E * N, 2)), None, {"mean_actions": torch.zeros((E * N, 2))}))
+
+    def _on_step(step: int, e: int, i: int, st: dict) -> bool:
+        called_steps[(e, i)].append(step)
+        assert not (e == 0 and int(st["wp"][e][i]) >= 9000), "Post-reset waypoint leaked into frozen env"
+        return False
+
+    obb_out, crashed_out, gridlock_out = m008_aud._rollout_pass(_ResetEnv(), raw, fake_agent, torch.zeros((E * N, 4)), 430, _on_step)
+    assert obb_out == [[True, True], [False, False]]
+    assert crashed_out == [[True, False], [False, False]]
+    assert gridlock_out == [[False, False], [False, False]]
+    assert called_steps[(0, 0)] == [0, 1, 2, 3]
+    assert called_steps[(0, 1)] == [0, 1, 2, 3]
+    assert len(called_steps[(1, 0)]) == 430 and len(called_steps[(1, 1)]) == 430
+
+
+def test_m008_auditor_stage2_flag_hill_only_pass3_flat_overtake_and_gridlock():
+    """Verify --stage 2 runs hill-only Pass 3, Stage 3 filters hill crests, and Pass 3 keeps real gridlock."""
+    from types import SimpleNamespace
+
+    import torch
+    from mdp.marl_fleet_core import _STRAIGHT_SEGMENTS
+    from mdp.track_graph import load_three_loop_graph
+
+    ap = m008_aud.build_arg_parser(include_app_launcher=False)
+    assert ap.parse_args(["--checkpoint", "/tmp/a.pt"]).stage == 3
+    assert ap.parse_args(["--checkpoint", "/tmp/a.pt", "--stage", "2"]).stage == 2
+    assert ap.parse_args(["--checkpoint", "/tmp/a.pt", "--stage", "3"]).stage == 3
+    with pytest.raises(SystemExit):
+        ap.parse_args(["--checkpoint", "/tmp/a.pt", "--stage", "1"])
+
+    graph = load_three_loop_graph(device="cpu")
+    ds = float(graph.ds)
+
+    # Flat overtake segment filter must exclude both 2.5m OUTER hill-crest segments
+    flat_segs = m008_aud._flat_overtake_segments(graph, _STRAIGHT_SEGMENTS)
+    assert len(flat_segs) >= 4
+    assert (6, 106.0, 128.0) not in flat_segs and (7, 47.0, 70.0) not in flat_segs
+    for se, lo_m, hi_m in flat_segs:
+        rid = se * 3 + 1
+        lo, hi = max(0, int(lo_m / ds)), min(int(graph.route_edge_end_idx[rid].item()) + 1, int(hi_m / ds) + 1)
+        assert float(graph.route_z[rid, lo:hi].max().item()) < 0.8
+        assert float(graph.route_pitch[rid, lo:hi].abs().max().item()) < 0.08
+
+    E, N = 4, 3
+
+    class _MockPass3Env:
+        def __init__(self, stall_hill_gridlock: bool) -> None:
+            self.stall_hill_gridlock = stall_hill_gridlock
+            self.last_teleport: dict = {}
+            self._t = 0
+            self.raw = SimpleNamespace(
+                num_envs=E, possible_agents=[f"agent_{i}" for i in range(N)], device="cpu",
+                cfg=SimpleNamespace(marl_stage=3),
+                overtake_sm=SimpleNamespace(),  # Intentionally has NO linger_steps attr
+                stalled_agent_mask=torch.zeros((E, N), dtype=torch.bool),
+                extras={
+                    "speed": torch.full((E, N), 0.5), "go_signal": torch.ones((E, N)),
+                    "wp_idx": torch.zeros((E, N), dtype=torch.long),
+                    "lat_err": torch.zeros((E, N)), "opp_in_lane": torch.zeros((E, N), dtype=torch.bool),
+                    "oncoming_clear_4p5m": torch.ones((E, N), dtype=torch.bool),
+                },
+                scene={},
+                teleport_marl_fleet=self._teleport,
+            )
+
+        def _teleport(self, edge_ids, tokens, s_m, shield_on=False, unarbitrated_mask=None, stalled_mask=None):
+            self.last_teleport = {"edge_ids": edge_ids.clone(), "stalled_mask": stalled_mask.clone()}
+            self.raw.stalled_agent_mask = stalled_mask.clone()
+            self.raw.extras["wp_idx"] = (s_m / ds).long()
+            return {}, {}
+
+        def reset(self):
+            return torch.zeros((E * N, 4)), {}
+
+        def _flatten_obs(self, _obs):
+            return torch.zeros((E * N, 4))
+
+        def step(self, _act):
+            self._t += 1
+            spd = torch.full((E, N), 0.5)
+            spd[self.raw.stalled_agent_mask] = 0.0
+            if self.stall_hill_gridlock:
+                spd[0, 2] = 0.0  # Hill agent stalls on green -> must trip gridlock_timeouts
+            self.raw.extras["speed"] = spd
+            self.raw.extras["wp_idx"] = self.raw.extras["wp_idx"] + (~self.raw.stalled_agent_mask).long() * 4
+            if not self.stall_hill_gridlock:
+                # Stage 3 overtake env 0/1: agent 1 passes stalled agent 0, lingers 5 steps left, then returns RHD
+                lat = torch.zeros((E, N))
+                if 20 <= self._t <= 24:
+                    lat[:2, 1] = 0.35
+                self.raw.extras["lat_err"] = lat
+                self.raw.extras["overtake_completed"] = torch.tensor(
+                    [[False, self._t >= 20, False] if e < 2 else [False, False, False] for e in range(E)],
+                    dtype=torch.bool,
+                )
+            return torch.zeros((E * N, 4)), torch.zeros((E * N, 1)), torch.zeros((E * N, 1), dtype=torch.bool), torch.zeros((E * N, 1), dtype=torch.bool), {}
+
+    fake_agent = SimpleNamespace(act=lambda obs, timestep=0, timesteps=0: (torch.zeros((E * N, 2)), None, {"mean_actions": torch.zeros((E * N, 2))}))
+
+    # 1. Stage 2 mode: all E envs are outer_hill, zero stalled cars, marl_stage=2, and real gridlock is preserved
+    env_s2 = _MockPass3Env(stall_hill_gridlock=True)
+    res_s2 = m008_aud._run_pass3_overtake_and_hill(env_s2, env_s2.raw, fake_agent, graph, steps=405, stage=2)
+    assert env_s2.raw.cfg.marl_stage == 2 and os.environ["ARCPRO_MARL_STAGE"] == "2"
+    assert not bool(env_s2.last_teleport["stalled_mask"].any().item())
+    assert set(env_s2.last_teleport["edge_ids"].flatten().tolist()).issubset({6, 7})
+    assert len(res_s2["records"]) == E * N and all(r["kind"] == "outer_hill" for r in res_s2["records"])
+    assert res_s2["gridlock_timeouts"] == 1
+
+    # 2. Stage 3 mode: stalled lead car does NOT cause false gridlock, and local linger_cnt works without overtake_sm.linger_steps
+    env_s3 = _MockPass3Env(stall_hill_gridlock=False)
+    res_s3 = m008_aud._run_pass3_overtake_and_hill(env_s3, env_s3.raw, fake_agent, graph, steps=410, stage=3)
+    assert env_s3.raw.cfg.marl_stage == 3
+    assert res_s3["gridlock_timeouts"] == 0
+    ot_recs = [r for r in res_s3["records"] if r["kind"] == "overtake"]
+    assert len(ot_recs) == 2 and all(r["overtake_completed"] and r["returned_to_rhd"] and r["linger_steps"] == 5 for r in ot_recs)
+
+
+def test_m008_auditor_peak_vram_isolation_eval_mode_and_pass2_unarbitrated_restore(monkeypatch):
+    """Verify per-checkpoint peak_vram isolation, eval mode calls, and Pass 2 unarbitrated_prob restore."""
+    from types import SimpleNamespace
+
+    import torch
+    from mdp.go_signal_manager import GoSignalManager
+    from mdp.track_graph import load_three_loop_graph
+
+    # 1. Per-checkpoint peak_vram isolation + agent.set_mode("eval") / set_running_mode("eval")
+    vram_seq = iter([7000.0, 10800.0, 7200.0, 7100.0, 7050.0, 7050.0, 7100.0, 7080.0, 7060.0, 7050.0])
+    monkeypatch.setattr(m008_aud, "query_gpu_vram_mb", lambda: next(vram_seq))
+    monkeypatch.setattr(m008_aud, "_load_policy_weights", lambda agent, path: None)
+    ok_pass = {"pass_rate": 1.0, "inter_car_collisions": 0, "gridlock_timeouts": 0}
+    monkeypatch.setattr(m008_aud, "_run_pass1_v2i_server", lambda *a, **kw: ok_pass)
+    monkeypatch.setattr(m008_aud, "_run_pass2_visual_yield", lambda *a, **kw: ok_pass)
+    monkeypatch.setattr(m008_aud, "_run_pass3_overtake_and_hill", lambda *a, **kw: ok_pass)
+
+    mode_calls: list[tuple[str, str]] = []
+    spy_agent = SimpleNamespace(
+        set_running_mode=lambda m: mode_calls.append(("running", m)),
+        set_mode=lambda m: mode_calls.append(("mode", m)),
+    )
+    args = SimpleNamespace(pass1_steps=10, pass2_steps=10, pass3_steps=10, stage=2)
+    r_a = m008_aud._audit_checkpoint(None, None, spy_agent, None, "/tmp/ckpt_a.pt", args, vram_start=7040.0)
+    r_b = m008_aud._audit_checkpoint(None, None, spy_agent, None, "/tmp/ckpt_b.pt", args, vram_start=7040.0)
+    assert r_a["summary"]["peak_vram_mb"] == 10800.0 and r_a["summary"]["vram_ok"] is False and r_a["summary"]["overall_passed"] is False
+    assert r_b["summary"]["peak_vram_mb"] == 7100.0 and r_b["summary"]["vram_ok"] is True and r_b["summary"]["overall_passed"] is True
+    assert ("running", "eval") in mode_calls and ("mode", "eval") in mode_calls
+
+    # 2. Pass 2 sets unarbitrated_prob=1.0 during rollout (surviving atomic reset) and restores 0.0 in finally (even on error)
+    monkeypatch.undo()
+    graph = load_three_loop_graph(device="cpu")
+    E, N = 2, 3
+    gsm = GoSignalManager(num_envs=E, device="cpu", enabled=True, use_server=True, num_agents=N, unarbitrated_prob=0.0)
+    mid_probs: list[float] = []
+    mid_mask_after_reset: list[bool] = []
+
+    class _Pass2Env:
+        def __init__(self, fail_on_step: bool = False) -> None:
+            self.fail_on_step = fail_on_step
+            self.raw = SimpleNamespace(
+                num_envs=E, possible_agents=[f"agent_{i}" for i in range(N)], device="cpu",
+                cfg=SimpleNamespace(marl_stage=2), go_signal_manager=gsm,
+                extras={"speed": torch.full((E, N), 0.5), "go_signal": torch.ones((E, N)), "junction_completions": torch.ones((E, N), dtype=torch.long)},
+                scene={}, teleport_marl_fleet=lambda *a, **kw: ({}, {}),
+            )
+
+        def reset(self):
+            return torch.zeros((E * N, 4)), {}
+
+        def _flatten_obs(self, _obs):
+            return torch.zeros((E * N, 4))
+
+        def step(self, _act):
+            mid_probs.append(float(gsm.unarbitrated_prob))
+            gsm.reset(torch.tensor([0], dtype=torch.long))
+            mid_mask_after_reset.append(bool(gsm.unarbitrated_mask[0].item()))
+            if self.fail_on_step:
+                raise RuntimeError("boom")
+            return torch.zeros((E * N, 4)), torch.zeros((E * N, 1)), torch.zeros((E * N, 1), dtype=torch.bool), torch.zeros((E * N, 1), dtype=torch.bool), {}
+
+    fake_agent = SimpleNamespace(act=lambda obs, timestep=0, timesteps=0: (torch.zeros((E * N, 2)), None, {"mean_actions": torch.zeros((E * N, 2))}))
+    env_ok = _Pass2Env(fail_on_step=False)
+    m008_aud._run_pass2_visual_yield(env_ok, env_ok.raw, fake_agent, graph, steps=3)
+    assert mid_probs == [1.0, 1.0, 1.0]
+    assert mid_mask_after_reset == [True, True, True]
+    assert gsm.unarbitrated_prob == pytest.approx(0.0)
+
+    env_err = _Pass2Env(fail_on_step=True)
+    with pytest.raises(RuntimeError, match="boom"):
+        m008_aud._run_pass2_visual_yield(env_err, env_err.raw, fake_agent, graph, steps=2)
+    assert gsm.unarbitrated_prob == pytest.approx(0.0)
+
+
+def test_m008_auditor_pass2_fov_gated_conflict_detection():
+    """Verify Pass 2 only flags saw_visible_conflict for in-FOV TTC<=2.2s approach conflicts or close lead<=1.5m."""
+    from types import SimpleNamespace
+
+    import torch
+    from mdp.track_graph import load_three_loop_graph
+
+    graph = load_three_loop_graph(device="cpu")
+    E, N = 4, 3
+
+    class _FovEnv:
+        def __init__(self) -> None:
+            self._t = 0
+            self.raw = SimpleNamespace(
+                num_envs=E, possible_agents=[f"agent_{i}" for i in range(N)], device="cpu",
+                cfg=SimpleNamespace(marl_stage=2), extras={}, scene={},
+                teleport_marl_fleet=lambda *a, **kw: ({}, {}),
+            )
+
+        def reset(self):
+            return torch.zeros((E * N, 4)), {}
+
+        def _flatten_obs(self, _obs):
+            return torch.zeros((E * N, 4))
+
+        def step(self, _act):
+            self._t += 1
+            jct_ttc = torch.zeros((E, N))
+            jct_cam_vis = torch.zeros((E, N), dtype=torch.bool)
+            opp_lane = torch.zeros((E, N), dtype=torch.bool)
+            d_gap = torch.full((E, N), 3.0)
+            spd = torch.full((E, N), 0.50)
+            if self._t == 1:
+                # Env 0: high TTC_inv (0.80) but peer outside camera FOV -> must NOT flag conflict
+                jct_ttc[0, 1], jct_cam_vis[0, 1] = 0.80, False
+                # Env 1: peer inside camera FOV, but TTC=3.3s (ttc_inv=0.30 < 0.45) -> must NOT flag conflict
+                jct_ttc[1, 1], jct_cam_vis[1, 1] = 0.30, True
+                # Env 2: same-lane lead far away (d_gap=2.40 > 1.5) -> must NOT flag conflict
+                opp_lane[2, 1], d_gap[2, 1] = True, 2.40
+                # Env 3: agent 1 sees in-FOV actionable crossing (0.60 >= 0.45) and fails to yield (spd=0.40);
+                #        agent 2 sees close same-lane lead (d_gap=1.20 <= 1.5) and yields (spd=0.05).
+                jct_ttc[3, 1], jct_cam_vis[3, 1], spd[3, 1] = 0.60, True, 0.40
+                opp_lane[3, 2], d_gap[3, 2], spd[3, 2] = True, 1.20, 0.05
+            jc = torch.ones((E, N), dtype=torch.long) if self._t >= 2 else torch.zeros((E, N), dtype=torch.long)
+            self.raw.extras = {
+                "speed": spd, "go_signal": torch.ones((E, N)), "junction_completions": jc,
+                "jct_conflict_ttc_inv": jct_ttc, "jct_conflict_cam_vis": jct_cam_vis,
+                "opp_in_lane": opp_lane, "d_gap_lead": d_gap,
+            }
+            return torch.zeros((E * N, 4)), torch.zeros((E * N, 1)), torch.zeros((E * N, 1), dtype=torch.bool), torch.zeros((E * N, 1), dtype=torch.bool), {}
+
+    fake_agent = SimpleNamespace(act=lambda obs, timestep=0, timesteps=0: (torch.zeros((E * N, 2)), None, {"mean_actions": torch.zeros((E * N, 2))}))
+    env_f = _FovEnv()
+    res = m008_aud._run_pass2_visual_yield(env_f, env_f.raw, fake_agent, graph, steps=3)
+    by_ea = {(r["env_id"], r["agent_id"]): r for r in res["records"]}
+    assert by_ea[(0, 1)]["saw_visible_conflict"] is False and by_ea[(0, 1)]["passed"] is True
+    assert by_ea[(1, 1)]["saw_visible_conflict"] is False and by_ea[(1, 1)]["passed"] is True
+    assert by_ea[(2, 1)]["saw_visible_conflict"] is False and by_ea[(2, 1)]["passed"] is True
+    assert by_ea[(3, 1)]["saw_visible_conflict"] is True and by_ea[(3, 1)]["passed"] is False
+    assert any(msg.startswith("no_visual_yield") for msg in by_ea[(3, 1)]["failure_reasons"])
+    assert by_ea[(3, 2)]["saw_visible_conflict"] is True and by_ea[(3, 2)]["min_spd_while_yielding"] == pytest.approx(0.05)
+    assert by_ea[(3, 2)]["passed"] is True
+
+
+def test_m008_auditor_pass1_platoon_overrun_uses_current_edge_end():
+    """Verify Pass 1 tracks red overrun_wp against the car's current edge end after edge handoff."""
+    from types import SimpleNamespace
+
+    import torch
+    from mdp.track_graph import load_three_loop_graph
+
+    graph = load_three_loop_graph(device="cpu")
+    end_edge6 = int(graph.route_edge_end_idx[6 * 3 + 1].item())
+    end_edge1 = int(graph.route_edge_end_idx[1 * 3 + 1].item())
+    E, N = 9, 3  # env 8 is a platoon env
+
+    class _PlatoonEnv:
+        def __init__(self) -> None:
+            self._t = 0
+            self.rm = SimpleNamespace(
+                agent_edge_ids=torch.zeros((E, N), dtype=torch.long),
+                agent_junction_completions=torch.ones((E, N), dtype=torch.long),
+            )
+            self.tm = SimpleNamespace(last_indices=torch.zeros((E, N), dtype=torch.long))
+            self.raw = SimpleNamespace(
+                num_envs=E, possible_agents=[f"agent_{i}" for i in range(N)], device="cpu",
+                cfg=SimpleNamespace(marl_stage=2), road_manager=self.rm, track_manager=self.tm,
+                extras={"speed": torch.full((E, N), 0.5), "go_signal": torch.ones((E, N))},
+                scene={}, teleport_marl_fleet=self._teleport,
+            )
+
+        def _teleport(self, edge_ids, tokens, s_m, **kw):
+            self.rm.agent_edge_ids = edge_ids.clone()
+            self.tm.last_indices = (s_m / float(graph.ds)).long()
+            return {}, {}
+
+        def reset(self):
+            return torch.zeros((E * N, 4)), {}
+
+        def _flatten_obs(self, _obs):
+            return torch.zeros((E * N, 4))
+
+        def step(self, _act):
+            self._t += 1
+            go = torch.ones((E, N))
+            spd = torch.full((E, N), 0.5)
+            # Env 8 (platoon): agent 0 hands off to long edge 6 and stops cleanly at end_edge6 - 5;
+            #                  agent 1 hands off to short edge 1 and overruns red at end_edge1 + 20.
+            self.rm.agent_edge_ids[8, 0] = 6
+            self.rm.agent_edge_ids[8, 1] = 1
+            self.tm.last_indices[8, 0] = end_edge6 - 5
+            self.tm.last_indices[8, 1] = end_edge1 + 20
+            self.tm.last_indices[8, 2] = self.tm.last_indices[8, 2] + 500
+            if self._t >= 2:
+                go[8, 0], spd[8, 0] = 0.0, 0.0
+                go[8, 1], spd[8, 1] = 0.0, 0.0
+            self.raw.extras.update({"speed": spd, "go_signal": go})
+            return torch.zeros((E * N, 4)), torch.zeros((E * N, 1)), torch.zeros((E * N, 1), dtype=torch.bool), torch.zeros((E * N, 1), dtype=torch.bool), {}
+
+    fake_agent = SimpleNamespace(act=lambda obs, timestep=0, timesteps=0: (torch.zeros((E * N, 2)), None, {"mean_actions": torch.zeros((E * N, 2))}))
+    env_p = _PlatoonEnv()
+    res = m008_aud._run_pass1_v2i_server(env_p, env_p.raw, fake_agent, graph, steps=5)
+    by_ea = {(r["env_id"], r["agent_id"]): r for r in res["records"]}
+    assert by_ea[(8, 0)]["kind"] == "platoon"
+    assert by_ea[(8, 0)]["overrun_wp"] == -5 and by_ea[(8, 0)]["passed"] is True
+    assert by_ea[(8, 1)]["overrun_wp"] == 20 and by_ea[(8, 1)]["passed"] is False
+    assert any(msg.startswith("overrun(+20wp") for msg in by_ea[(8, 1)]["failure_reasons"])
+
 
