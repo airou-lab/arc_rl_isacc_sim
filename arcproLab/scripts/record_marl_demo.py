@@ -343,9 +343,10 @@ def _record_clip_attempt(
 def main(argv: Sequence[str] | None = None) -> int:
     args_cli = build_arg_parser().parse_args(argv)
     specs = resolve_clip_specs(args_cli.clips)
+    ep_s = max(180.0, max(s.steps for s in specs) * STEP_DT + 60.0)
     os.environ.update({"ARCPRO_THREE_LOOP_GRAPH": "1", "ARCPRO_RANDOMIZE_TURN_TOKENS": "0", "ARCPRO_ENABLE_GO_SIGNAL": "1",
                        "ARCPRO_INTERSECTION_SERVER": "1", "ARCPRO_ENABLE_DEPTH": "1", "ARCPRO_MARL_NUM_AGENTS": "3",
-                       "ARCPRO_MARL_STAGE": "2", "ARCPRO_UNARBITRATED_PROB": "0.0"})
+                       "ARCPRO_MARL_STAGE": "2", "ARCPRO_UNARBITRATED_PROB": "0.0", "ARCPRO_EPISODE_LENGTH_S": str(ep_s)})
     from isaaclab.app import AppLauncher
 
     args_cli.enable_cameras, args_cli.headless = True, not bool(args_cli.headed)
@@ -360,6 +361,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         dev, cfg = getattr(args_cli, "device", None) or "cuda:0", ARCProMARLEnvCfg()
         cfg.viewer.resolution, cfg.scene.num_envs, cfg.num_agents, cfg.marl_stage = (int(args_cli.width), int(args_cli.height)), 1, 3, 2
+        cfg.episode_length_s = ep_s
         cfg.enable_cameras, cfg.enable_depth, cfg.use_server, cfg.unarbitrated_prob, cfg.enable_go_signal_gate = True, True, True, 0.0, False
         cfg.__post_init__()
         raw_env = ARCProDirectMARLEnv(cfg=cfg, render_mode="rgb_array")
