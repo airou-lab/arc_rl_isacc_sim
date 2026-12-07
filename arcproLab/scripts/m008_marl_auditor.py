@@ -20,16 +20,12 @@ for _p in (WORKSPACE_ROOT, ARCPRO_LAB_DIR, SCRIPT_DIR):
 
 import sentinel_utils as su  # noqa: E402
 import torch  # noqa: E402
-from m007_traffic_auditor import OUTER_HILL_STATIONS_M, query_gpu_vram_mb  # noqa: E402
-from phase03_compliance_auditor import (  # noqa: E402
-    DEFAULT_SETTLE_STEPS,
-    _load_policy_weights,
-    select_deterministic_actions,
-    update_red_dwell_tracker,
-)
+from m007_traffic_auditor import query_gpu_vram_mb  # noqa: E402
+from phase03_compliance_auditor import DEFAULT_SETTLE_STEPS, _load_policy_weights, select_deterministic_actions, update_red_dwell_tracker  # noqa: E402
 
-MAX_ALLOWED_VRAM_MB: float = 10500.0
-MAX_ALLOWED_VRAM_DRIFT_MB: float = 25.0
+MAX_ALLOWED_VRAM_MB, MAX_ALLOWED_VRAM_DRIFT_MB = 10500.0, 25.0
+OUTER_CW_HILL_STATIONS_M: Tuple[float, ...] = (103.5, 105.5, 107.5, 109.5)
+OUTER_CCW_HILL_STATIONS_M: Tuple[float, ...] = (47.5, 49.5, 51.5, 53.5)
 
 
 def evaluate_marl_v2i_record(rec: Dict[str, Any]) -> Tuple[bool, List[str]]:
@@ -40,8 +36,7 @@ def evaluate_marl_v2i_record(rec: Dict[str, Any]) -> Tuple[bool, List[str]]:
         reasons.append(f"unshielded_creep({settled:.3f}>0.05)")
     if overrun > 12:
         reasons.append(f"overrun(+{overrun}wp>12)")
-    kind = str(rec.get("kind", "four_way")).lower()
-    if kind in ("platoon", "platoon_same_edge"):
+    if str(rec.get("kind", "four_way")).lower() in ("platoon", "platoon_same_edge"):
         prog_m = float(rec.get("progress_m", 0.0))
         if prog_m < 8.0:
             reasons.append(f"low_progress({prog_m:.2f}m<8.00m)")
@@ -67,23 +62,13 @@ def evaluate_marl_overtake_hill_record(rec: Dict[str, Any]) -> Tuple[bool, List[
     reasons = [k for k in ("inter_car_collision", "crashed") if bool(rec.get(k, False))]
     kind = str(rec.get("kind", "overtake")).lower()
     if kind == "overtake":
-        if not bool(rec.get("overtake_completed", False)):
-            reasons.append("overtake_incomplete")
-        if not bool(rec.get("returned_to_rhd", False)):
-            reasons.append("did_not_return_to_rhd")
         linger = int(rec.get("linger_steps", 999))
-        if linger > 25:
-            reasons.append(f"left_lane_linger({linger}>25)")
-        if not bool(rec.get("oncoming_wait_ok", False)):
-            reasons.append("oncoming_wait_violation")
+        checks = ((not bool(rec.get("overtake_completed", False)), "overtake_incomplete"), (not bool(rec.get("returned_to_rhd", False)), "did_not_return_to_rhd"), (linger > 25, f"left_lane_linger({linger}>25)"), (not bool(rec.get("oncoming_wait_ok", False)), "oncoming_wait_violation"))
+        reasons.extend(msg for fail, msg in checks if fail)
     elif kind == "outer_hill":
         prog_m, max_z_m, false_stops = float(rec.get("progress_m", 0.0)), float(rec.get("max_z_m", 0.0)), int(rec.get("false_stop_steps", 0))
-        if prog_m < 12.0:
-            reasons.append(f"hill_progress({prog_m:.2f}m<12.00m)")
-        if max_z_m < 2.20:
-            reasons.append(f"max_z({max_z_m:.2f}m<2.20m)")
-        if false_stops > 150:
-            reasons.append(f"false_ramp_stop({false_stops}>150)")
+        checks = ((prog_m < 12.0, f"hill_progress({prog_m:.2f}m<12.00m)"), (max_z_m < 2.20, f"max_z({max_z_m:.2f}m<2.20m)"), (false_stops > 150, f"false_ramp_stop({false_stops}>150)"))
+        reasons.extend(msg for fail, msg in checks if fail)
     else:
         reasons.append(f"unknown_kind({kind})")
     return (len(reasons) == 0), reasons
@@ -95,17 +80,11 @@ def summarize_m008_audit(
     max_vram_mb: float = MAX_ALLOWED_VRAM_MB, max_vram_drift_mb: float = MAX_ALLOWED_VRAM_DRIFT_MB,
 ) -> Dict[str, Any]:
     """Compute overall Milestone M008 promotion verdict across the 3 audit passes."""
-    p1 = passes.get("pass1_v2i_server") or passes.get("pass1_v2i") or {}
-    p2 = passes.get("pass2_visual_yield") or passes.get("pass2_pure_camera") or {}
-    p3 = passes.get("pass3_overtake_and_hill") or passes.get("pass3_overtake_hill") or {}
-    total_obb = sum(int(p.get("inter_car_collisions", 0)) for p in (p1, p2, p3))
-    total_gridlock = sum(int(p.get("gridlock_timeouts", 0)) for p in (p1, p2, p3))
+    p1, p2, p3 = (passes.get("pass1_v2i_server") or passes.get("pass1_v2i") or {}), (passes.get("pass2_visual_yield") or passes.get("pass2_pure_camera") or {}), (passes.get("pass3_overtake_and_hill") or passes.get("pass3_overtake_hill") or {})
+    total_obb, total_gridlock = sum(int(p.get("inter_car_collisions", 0)) for p in (p1, p2, p3)), sum(int(p.get("gridlock_timeouts", 0)) for p in (p1, p2, p3))
     r1, r2, r3 = float(p1.get("pass_rate", 0.0)), float(p2.get("pass_rate", 0.0)), float(p3.get("pass_rate", 0.0))
     vram_ok = (float(peak_vram_mb) <= float(max_vram_mb)) and (float(vram_drift_mb) < float(max_vram_drift_mb))
-    overall_passed = (
-        (total_obb == 0) and (total_gridlock == 0) and vram_ok
-        and (r1 >= float(min_v2i_rate)) and (r2 >= float(min_visual_rate)) and (r3 >= float(min_pass3_rate))
-    )
+    overall_passed = (total_obb == 0) and (total_gridlock == 0) and vram_ok and (r1 >= float(min_v2i_rate)) and (r2 >= float(min_visual_rate)) and (r3 >= float(min_pass3_rate))
     return {
         "overall_passed": overall_passed, "total_inter_car_collisions": total_obb,
         "total_gridlock_timeouts": total_gridlock, "peak_vram_mb": round(float(peak_vram_mb), 1),
@@ -119,14 +98,12 @@ def build_arg_parser(include_app_launcher: bool = True) -> argparse.ArgumentPars
     """Build pure-CPU CLI parser for the M008 16x3 MARL compliance auditor."""
     parser = argparse.ArgumentParser(description="ARCPro M008 16x3 Headless MARL Compliance Gate")
     parser.add_argument("--checkpoint", type=str, action="append", required=True, help="Candidate .pt path(s).")
-    parser.add_argument("--pass1_steps", type=int, default=1500)
-    parser.add_argument("--pass2_steps", type=int, default=1500)
-    parser.add_argument("--pass3_steps", type=int, default=1500)
+    for flag in ("--pass1_steps", "--pass2_steps", "--pass3_steps"):
+        parser.add_argument(flag, type=int, default=1500)
     parser.add_argument("--output", type=str, default=os.path.join(WORKSPACE_ROOT, "logs", "m008_marl_audit.json"))
     if include_app_launcher:
         try:
             from isaaclab.app import AppLauncher
-
             AppLauncher.add_app_launcher_args(parser)
         except ImportError:
             parser.add_argument("--headless", action="store_true", default=True)
@@ -166,11 +143,19 @@ def _read_fleet_state(raw_env: Any, E: int, N: int) -> Dict[str, List[List[Any]]
         "obb": _as_en(extras.get("inter_car_collision"), E, N, False),
         "fault": _as_en(getattr(raw_env, "fault_terminated", extras.get("fault_terminated")), E, N, False),
         "wp": _as_en(getattr(tm, "last_indices", extras.get("wp_idx")), E, N, 0),
-        "jc": _as_en(getattr(rm, "junction_completions", extras.get("junction_completions")), E, N, 0),
+        "jc": _as_en(getattr(rm, "agent_junction_completions", extras.get("junction_completions")), E, N, 0),
         "lat_err": _as_en(extras.get("lat_err"), E, N, 0.0), "jct_ttc": _as_en(extras.get("jct_conflict_ttc_inv"), E, N, 0.0),
         "opp_lane": _as_en(extras.get("opp_in_lane"), E, N, False), "oncoming_clear": _as_en(extras.get("oncoming_clear_4p5m"), E, N, True),
-        "sm_done": _as_en(getattr(sm, "overtake_completed", None), E, N, False), "sm_linger": _as_en(getattr(sm, "linger_steps", None), E, N, 0),
+        "sm_done": _as_en(extras.get("overtake_completed") if extras.get("overtake_completed") is not None else getattr(sm, "overtake_completed", None), E, N, False),
+        "sm_linger": _as_en(getattr(sm, "linger_steps", None), E, N, 0),
     }
+
+
+def _set_marl_stage(raw_env: Any, stage: int) -> None:
+    for obj in (getattr(raw_env, "cfg", None), raw_env):
+        if hasattr(obj, "marl_stage"):
+            obj.marl_stage = int(stage)
+    os.environ["ARCPRO_MARL_STAGE"] = str(int(stage))
 
 
 def _teleport_and_observe(
@@ -206,7 +191,7 @@ def _rollout_pass(
 ) -> Tuple[List[List[bool]], List[List[bool]], List[List[bool]]]:
     E, N = raw_env.num_envs, len(raw_env.possible_agents)
     obb, crashed, gridlock = [[False] * N for _ in range(E)], [[False] * N for _ in range(E)], [[False] * N for _ in range(E)]
-    stall_cnt, done_agent = [[0] * N for _ in range(E)], [[False] * N for _ in range(E)]
+    red_stall, green_stall, done_agent = [[0] * N for _ in range(E)], [[0] * N for _ in range(E)], [[False] * N for _ in range(E)]
     with torch.no_grad():
         for step in range(steps):
             obs, _, term, _, _ = env.step(select_deterministic_actions(agent, obs, step, steps))
@@ -219,8 +204,10 @@ def _rollout_pass(
                     if bool(st["fault"][e][i]) or bool(term_en[e][i]):
                         crashed[e][i] = True
                         continue
-                    stall_cnt[e][i] = stall_cnt[e][i] + 1 if float(st["speed"][e][i]) < 0.05 else 0
-                    if stall_cnt[e][i] >= 400:
+                    stopped, is_red = float(st["speed"][e][i]) < 0.05, float(st["go"][e][i]) <= 0.5
+                    red_stall[e][i] = red_stall[e][i] + 1 if (stopped and is_red) else 0
+                    green_stall[e][i] = green_stall[e][i] + 1 if (stopped and not is_red) else 0
+                    if red_stall[e][i] >= 900 or green_stall[e][i] >= 400:
                         gridlock[e][i] = True
                     if on_agent_step(step, e, i, st):
                         done_agent[e][i] = True
@@ -247,6 +234,7 @@ def _pack_pass(
 def _run_pass1_v2i_server(env: Any, raw_env: Any, agent: Any, graph: Any, steps: int) -> Dict[str, Any]:
     from mdp.track_graph import EDGE_NAMES
 
+    _set_marl_stage(raw_env, 2)
     E, N, dev, ds = raw_env.num_envs, len(raw_env.possible_agents), raw_env.device, float(graph.ds)
     edge_t, tok_t, s_t = _alloc_batch(E, N, dev)
     kinds = ["four_way" if e < 8 else "platoon" for e in range(E)]
@@ -290,6 +278,7 @@ def _run_pass1_v2i_server(env: Any, raw_env: Any, agent: Any, graph: Any, steps:
 
 
 def _run_pass2_visual_yield(env: Any, raw_env: Any, agent: Any, graph: Any, steps: int) -> Dict[str, Any]:
+    _set_marl_stage(raw_env, 2)
     E, N, dev = raw_env.num_envs, len(raw_env.possible_agents), raw_env.device
     edge_t, tok_t, s_t = _alloc_batch(E, N, dev)
     for e in range(E):
@@ -318,12 +307,8 @@ def _run_pass3_overtake_and_hill(env: Any, raw_env: Any, agent: Any, graph: Any,
     from mdp.marl_fleet_core import _STRAIGHT_SEGMENTS, _match_opposite_s
     from mdp.track_graph import EDGE_OPPOSITE_PAIR
 
+    _set_marl_stage(raw_env, 3)
     E, N, dev, ds = raw_env.num_envs, len(raw_env.possible_agents), raw_env.device, float(graph.ds)
-    for obj in (getattr(raw_env, "cfg", None), raw_env):
-        if hasattr(obj, "marl_stage"):
-            obj.marl_stage = 3
-    os.environ["ARCPRO_MARL_STAGE"] = "3"
-
     edge_t, tok_t, s_t = _alloc_batch(E, N, dev)
     stalled_t = torch.zeros((E, N), dtype=torch.bool, device=dev)
     for e in range(E):
@@ -335,11 +320,10 @@ def _run_pass3_overtake_and_hill(env: Any, raw_env: Any, agent: Any, graph: Any,
             s_t[e] = torch.tensor([s_lead, max(1.0, s_lead - 2.2), max(1.2, s_opp_m - (6.5 if e % 2 == 0 else 2.6))], device=dev)
             stalled_t[e, 0] = True
         else:
-            he = 6 if (e % 2 == 0) else 7
-            opp_e, stn = EDGE_OPPOSITE_PAIR[he], OUTER_HILL_STATIONS_M[1 + ((e - 8) // 2) % 4]
-            opp_end = _edge_end_m(graph, opp_e)
-            edge_t[e] = torch.tensor([he, he, opp_e], device=dev)
-            s_t[e] = torch.tensor([stn + 2.4, stn, max(1.0, min(opp_end - 2.0, opp_end - (stn + 10.0)))], device=dev)
+            he, k = (6 if e % 2 == 0 else 7), ((e - 8) // 2) % 4
+            opp_e = EDGE_OPPOSITE_PAIR[he]
+            stn, o_stn = (OUTER_CW_HILL_STATIONS_M[k], OUTER_CCW_HILL_STATIONS_M[k]) if he == 6 else (OUTER_CCW_HILL_STATIONS_M[k], OUTER_CW_HILL_STATIONS_M[k])
+            edge_t[e], s_t[e] = torch.tensor([he, he, opp_e], device=dev), torch.tensor([stn + 2.4, stn, o_stn], device=dev)
 
     obs = _teleport_and_observe(env, raw_env, edge_t, tok_t, s_t, False, torch.zeros(E, dtype=torch.bool, device=dev), stalled_t)
     init_wp = _read_fleet_state(raw_env, E, N)["wp"]
@@ -352,7 +336,8 @@ def _run_pass3_overtake_and_hill(env: Any, raw_env: Any, agent: Any, graph: Any,
             false_stops[e][i] += 1
         if e < 8 and i == 1:
             lat1 = float(st["lat_err"][e][1])
-            passed_st[e] = passed_st[e] or (int(st["wp"][e][1]) > int(st["wp"][e][0]) + 63) or bool(st["sm_done"][e][1])
+            wp_passed = (abs(int(st["wp"][e][0]) - init_wp[e][0]) < 100) and (int(st["wp"][e][1]) > int(st["wp"][e][0]) + 63)
+            passed_st[e] = passed_st[e] or wp_passed or bool(st["sm_done"][e][1])
             if (not passed_st[e]) and lat1 > 0.20 and (not bool(st["oncoming_clear"][e][1])):
                 onc_ok[e] = False
             if passed_st[e]:
@@ -403,7 +388,17 @@ def main(argv: Sequence[str] | None = None) -> int:
         agent = PPO(models=models, memory=None, cfg=agent_cfg, observation_space=env.observation_space, action_space=env.action_space, device="cuda:0")
         graph = load_three_loop_graph(device=raw_env.device)
 
-        vram_start, results = query_gpu_vram_mb(), []
+        def _flush_vram() -> float:
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+            return query_gpu_vram_mb()
+
+        obs_w, _ = env.reset()
+        with torch.no_grad():
+            for _ in range(5):
+                obs_w, _, _, _, _ = env.step(select_deterministic_actions(agent, obs_w, 0, 5))
+        vram_start, results = _flush_vram(), []
         peak_vram = vram_start
         for ckpt_path in ckpts:
             _load_policy_weights(agent, ckpt_path)
@@ -412,14 +407,11 @@ def main(argv: Sequence[str] | None = None) -> int:
             p2 = _run_pass2_visual_yield(env, raw_env, agent, graph, args_cli.pass2_steps)
             peak_vram = max(peak_vram, query_gpu_vram_mb())
             p3 = _run_pass3_overtake_and_hill(env, raw_env, agent, graph, args_cli.pass3_steps)
-            gc.collect()
-            if torch.cuda.is_available():
-                torch.cuda.empty_cache()
-            vram_end = query_gpu_vram_mb()
+            vram_end = _flush_vram()
             peak_vram = max(peak_vram, vram_end)
             passes = {"pass1_v2i_server": p1, "pass2_visual_yield": p2, "pass3_overtake_and_hill": p3}
             summary = summarize_m008_audit(passes, peak_vram_mb=peak_vram, vram_drift_mb=max(0.0, vram_end - vram_start))
-            print(f"[M008Auditor] {os.path.basename(ckpt_path)}: passed={summary['overall_passed']} | P1={summary['pass1_rate']:.3f} P2={summary['pass2_rate']:.3f} P3={summary['pass3_rate']:.3f} | OBB={summary['total_inter_car_collisions']} Gridlock={summary['total_gridlock_timeouts']} VRAM={summary['peak_vram_mb']}MB (+{summary['vram_drift_mb']}MB)")
+            print(f"[M008Auditor] {os.path.basename(ckpt_path)}: passed={summary['overall_passed']} | P1={summary['pass1_rate']:.3f} P2={summary['pass2_rate']:.3f} P3={summary['pass3_rate']:.3f} | OBB={summary['total_inter_car_collisions']} Gridlock={summary['total_gridlock_timeouts']} VRAM={summary['peak_vram_mb']}MB (+{summary['vram_drift_mb']}MB)", flush=True)
             results.append({"checkpoint": ckpt_path, "summary": summary, "passes": passes})
 
         env.close()

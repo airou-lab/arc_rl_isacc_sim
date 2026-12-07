@@ -371,3 +371,77 @@ def test_train_marl_warmstart_18d_to_24d_and_resume_adam_reset(tmp_path):
     assert p_state["exp_avg"].abs().sum().item() == 0.0
     assert p_state["exp_avg_sq"].abs().sum().item() == 0.0
 
+
+def test_m008_auditor_state_reads_stage_reset_hill_stations_and_stalled_holding():
+    """Verify MARL auditor reads agent_junction_completions, resets marl_stage, targets 2.5m hill crest, and env exempts stalled cars."""
+    from types import SimpleNamespace
+
+    import torch
+    from mdp.track_graph import load_three_loop_graph
+
+    # 1. _read_fleet_state must prefer rm.agent_junction_completions over legacy 1D zero rm.junction_completions
+    rm = SimpleNamespace(
+        junction_completions=torch.zeros((2,), dtype=torch.long),
+        agent_junction_completions=torch.tensor([[1, 2, 0], [0, 1, 3]], dtype=torch.long),
+    )
+    raw_env = SimpleNamespace(
+        road_manager=rm,
+        track_manager=SimpleNamespace(last_indices=torch.arange(6, dtype=torch.long)),
+        overtake_sm=SimpleNamespace(linger_steps=torch.zeros((2, 3), dtype=torch.long)),
+        cfg=SimpleNamespace(marl_stage=2),
+        extras={
+            "speed": torch.full((2, 3), 0.5),
+            "go_signal": torch.ones((2, 3)),
+            "overtake_completed": torch.tensor([[False, True, False], [False, False, False]]),
+        },
+        scene={},
+    )
+    st = m008_aud._read_fleet_state(raw_env, E=2, N=3)
+    assert st["jc"] == [[1, 2, 0], [0, 1, 3]]
+    assert st["sm_done"] == [[False, True, False], [False, False, False]]
+
+    # 2. _set_marl_stage resets stage 3 -> 2 cleanly for multi-checkpoint runs
+    m008_aud._set_marl_stage(raw_env, 3)
+    assert raw_env.cfg.marl_stage == 3 and os.environ["ARCPRO_MARL_STAGE"] == "3"
+    m008_aud._set_marl_stage(raw_env, 2)
+    assert raw_env.cfg.marl_stage == 2 and os.environ["ARCPRO_MARL_STAGE"] == "2"
+
+    # 3. Pass 3 OUTER hill stations must traverse the actual Z >= 2.20m crest within 15m of driving
+    graph = load_three_loop_graph(device="cpu")
+    ds = float(graph.ds)
+    for eid, stations in ((6, m008_aud.OUTER_CW_HILL_STATIONS_M), (7, m008_aud.OUTER_CCW_HILL_STATIONS_M)):
+        rid = eid * 3 + 1
+        end_i = int(graph.route_edge_end_idx[rid].item())
+        for stn in stations:
+            lo = int(stn / ds)
+            hi = min(end_i, int((stn + 15.0) / ds))
+            assert float(graph.route_z[rid, lo:hi].max().item()) >= 2.20, f"edge={eid} stn={stn} misses 2.20m crest"
+
+    # 4. ARCProDirectMARLEnv._get_dones must include self.stalled_agent_mask in holding_legally
+    env_src = open(os.path.join(ARCPRO_LAB_DIR, "arcpro_marl_env.py"), "r", encoding="utf-8").read()
+    assert "self.stalled_agent_mask" in env_src and "| self.stalled_agent_mask" in env_src
+
+    # 5. play_marl CLI accepts --camera_mode overview and --spawn_mode spread
+    p_ov = play_marl.build_arg_parser().parse_args(["--camera_mode", "overview", "--spawn_mode", "spread"])
+    assert p_ov.camera_mode == "overview" and p_ov.spawn_mode == "spread"
+
+    # 6. _rollout_pass: 450-step legal red hold -> green release must NOT trip gridlock, while 405-step green stall MUST
+    class _FakeEnv:
+        def __init__(self, raw):
+            self._raw, self._t = raw, 0
+
+        def step(self, _act):
+            self._t += 1
+            # Agent 0: 450 steps stopped on red, then 5 steps stopped on green (accel), then moving
+            # Agent 1: stopped on green the entire time (should gridlock at step 400)
+            go0 = 0.0 if self._t <= 450 else 1.0
+            spd0 = 0.0 if self._t <= 455 else 0.4
+            self._raw.extras["go_signal"] = torch.tensor([[go0, 1.0]])
+            self._raw.extras["speed"] = torch.tensor([[spd0, 0.0]])
+            return torch.zeros((2, 4)), torch.zeros((2, 1)), torch.zeros((2, 1), dtype=torch.bool), torch.zeros((2, 1), dtype=torch.bool), {}
+
+    raw_g = SimpleNamespace(num_envs=1, possible_agents=["agent_0", "agent_1"], extras={"go_signal": torch.ones((1, 2)), "speed": torch.zeros((1, 2))}, scene={})
+    fake_agent = SimpleNamespace(act=lambda obs, timestep=0, timesteps=0: (torch.zeros((2, 2)), None, {"mean_actions": torch.zeros((2, 2))}))
+    _, _, gl = m008_aud._rollout_pass(_FakeEnv(raw_g), raw_g, fake_agent, torch.zeros((2, 4)), 460, lambda *_: False)
+    assert gl == [[False, True]]
+

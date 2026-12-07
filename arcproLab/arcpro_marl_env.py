@@ -284,7 +284,7 @@ class ARCProDirectMARLEnv(DirectMARLEnv):
     def _get_dones(self) -> tuple[dict[AgentID, torch.Tensor], dict[AgentID, torch.Tensor]]:
         sc, fleet, n_agents = self._step_cache, self._fleet_metrics, int(self.cfg.num_agents)
         is_yielding_jct = self.go_signal_manager.unarbitrated_mask.unsqueeze(1) & sc["in_sb_app"] & (fleet["jct_conflict_ttc_inv"] > (1.0 / 2.2)) & (fleet["jct_priority_rank_norm"] > 0.5)
-        holding = (~(self._go_signal > 0.5)) | fleet["is_blocked_by_lead"] | is_yielding_jct
+        holding = (~(self._go_signal > 0.5)) | fleet["is_blocked_by_lead"] | is_yielding_jct | self.stalled_agent_mask
         dones_out = compute_marl_step_dones(
             marl_stage=int(self.cfg.marl_stage), obs_pos_local=sc["pos_en"], obs_yaw_travel=sc["phys_yaw"], speeds=sc["fwd_speed"],
             edge_ids=self.road_manager.agent_edge_ids, s_m=sc["s_m"], lat_err=sc["lat_err"], dist_y=sc["dist_y"], dist_w=sc["dist_w"], dist_g=sc["dist_g"],
@@ -304,6 +304,7 @@ class ARCProDirectMARLEnv(DirectMARLEnv):
             speed=sc["tel_speed"], dist_white=sc["dist_w"], dist_yellow=sc["dist_y"], track_wp_delta=self._cumulative_wp_index, reward_wp_delta_step=self._wp_delta,
             lat_err=sc["lat_err"], jct_conflict_ttc_inv=fleet["jct_conflict_ttc_inv"], opp_in_lane=fleet["opp_in_lane"],
             oncoming_clear_4p5m=sc["clear_5m"], wp_idx=sc["wp_idx"], pass_phase=self.overtake_sm.pass_phase,
+            overtake_completed=(self._overtake_out["overtake_complete_bonus"] > 0.0) if self._overtake_out else None,
         )
         return ({aid: self.fault_terminated[:, i] for i, aid in enumerate(self.possible_agents)}, {aid: (self.time_out_buf | self.innocent_truncated[:, i]) for i, aid in enumerate(self.possible_agents)})
 
