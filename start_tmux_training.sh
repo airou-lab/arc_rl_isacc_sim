@@ -21,6 +21,7 @@ INTERSECTION_SERVER="${ARCPRO_INTERSECTION_SERVER:-0}"
 ENABLE_DEPTH="${ARCPRO_ENABLE_DEPTH:-0}"
 TRAFFIC_STAGE="${ARCPRO_TRAFFIC_STAGE:-0}"
 RESET_DEPTH_WEIGHTS=0
+RESET_PASS_WEIGHTS=0
 MARL_MODE="${ARCPRO_MARL_MODE:-0}"
 MARL_NUM_AGENTS="${ARCPRO_MARL_NUM_AGENTS:-2}"
 MARL_STAGE="${ARCPRO_MARL_STAGE:-1}"
@@ -72,6 +73,10 @@ while [ $# -gt 0 ]; do
             ;;
         --reset_depth_weights|--reset-depth-weights)
             RESET_DEPTH_WEIGHTS=1
+            shift
+            ;;
+        --reset_pass_weights|--reset-pass-weights)
+            RESET_PASS_WEIGHTS=1
             shift
             ;;
         --go_signal|--go-signal|--enable_go_signal|--enable-go-signal|--phase2|--phase-2)
@@ -307,6 +312,9 @@ if [ -n "$RESET_LOG_STD" ]; then
 fi
 if [ "$RESET_DEPTH_WEIGHTS" = "1" ]; then
     TRAIN_FLAGS="$TRAIN_FLAGS --reset_depth_weights"
+fi
+if [ "$RESET_PASS_WEIGHTS" = "1" ]; then
+    TRAIN_FLAGS="$TRAIN_FLAGS --reset_pass_weights"
 fi
 
 # Pane 0: Start the actual training, pipe output to tee so it logs AND shows on screen

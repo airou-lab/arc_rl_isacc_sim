@@ -249,7 +249,8 @@ class DepthCorridorSlicer(nn.Module):
         # Vertical surface slope filter: rejects flat road (0 deg) & 26.7 deg OUTER hills
         dz = z_top - z_bot
         dx = (x_top - x_bot).abs()
-        is_vertical = dz > (c.slope_tan_thresh * dx + c.slope_eps_z_m)
+        eps_z = torch.clamp(0.015 * x_top, min=0.001, max=c.slope_eps_z_m)
+        is_vertical = dz > (c.slope_tan_thresh * dx + eps_z)
 
         is_obstacle = valid_pair & in_height & is_vertical & (x_top > c.valid_near_m)
         obs_range = torch.where(

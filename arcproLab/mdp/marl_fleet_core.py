@@ -132,7 +132,7 @@ def _build_scenario_sample(
             if i == 2 and _rand_u(gen) < 0.6:
                 e_opp = EDGE_OPPOSITE_PAIR[seg_e]
                 s_m_opp = _match_opposite_s(graph, seg_e, s_trail, e_opp)
-                delta = (5.6 + 2.0 * _rand_u(gen)) if _rand_u(gen) < 0.5 else (1.8 + 2.0 * _rand_u(gen))
+                delta = (7.5 + 2.5 * _rand_u(gen)) if _rand_u(gen) < 0.5 else (1.8 + 2.0 * _rand_u(gen))
                 _add(e_opp, 1, max(1.4, min(_edge_end_m(graph, e_opp) - 1.4, s_m_opp - delta)))
             else:
                 _add(seg_e, 1, max(1.2, s_trail - (2.0 + _rand_u(gen)) * (i - 1)))
@@ -169,7 +169,7 @@ def sample_conflict_free_marl_spawns(
     if N < 1:
         raise ValueError(f"num_agents must be >= 1, got {num_agents}")
     dev = torch.device(device)
-    cdf = (0.35, 0.75, 0.90, 1.00) if int(stage) >= 3 else (0.35 / 0.90, 0.75 / 0.90, 1.00, 1.00)
+    cdf = (0.20, 0.50, 0.60, 1.00) if int(stage) >= 3 else (0.35 / 0.90, 0.75 / 0.90, 1.00, 1.00)
 
     pos_out = torch.zeros((E, N, 3), dtype=torch.float32, device=dev)
     quat_out = torch.zeros((E, N, 4), dtype=torch.float32, device=dev)
@@ -227,6 +227,7 @@ def _compute_oncoming_clear_4p5m(
     b_idx = torch.arange(B, device=dev).unsqueeze(1).expand(B, K)
     delta_s = (sample_idx[b_idx, best_s] - ego_wps_b.unsqueeze(1)).float() * ds
     rel, m_hdg = peer_xy_bk - wp_xy[b_idx, best_s], hdg[b_idx, best_s]
+    delta_s = delta_s + torch.cos(m_hdg) * rel[..., 0] + torch.sin(m_hdg) * rel[..., 1]
     n_opp = -torch.sin(m_hdg) * rel[..., 0] + torch.cos(m_hdg) * rel[..., 1]
     return ~(peer_act_bk & (delta_s >= -0.50) & (delta_s <= PASS_ONCOMING_CLEAR_M) & (n_opp >= 0.15) & (n_opp <= 0.75)).any(dim=1)
 

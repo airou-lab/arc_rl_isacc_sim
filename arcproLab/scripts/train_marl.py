@@ -65,6 +65,7 @@ def build_arg_parser(include_app_launcher: bool = True) -> argparse.ArgumentPars
     parser.add_argument("--initial_step", type=int, default=None, help="Initial step offset.")
     parser.add_argument("--reset_log_std", "--reset-log-std", dest="reset_log_std", type=float, default=None, help="Reset log_std_parameter.")
     parser.add_argument("--reset_depth_weights", "--reset-depth-weights", dest="reset_depth_weights", action="store_true", default=False)
+    parser.add_argument("--reset_pass_weights", "--reset-pass-weights", dest="reset_pass_weights", action="store_true", default=False)
     parser.add_argument("--vision_mode", "--vision-mode", dest="vision_mode", type=str, default="rgb", choices=["rgb", "yuv"])
     parser.add_argument("--log_suffix", "--log-suffix", dest="log_suffix", type=str, default="m008_marl", help="Branch log folder suffix.")
     if include_app_launcher:
@@ -94,7 +95,7 @@ def build_marl_log_dir(log_suffix: str = "m008_marl", base_dir: str = "logs") ->
 def _zero_optimizer_param_moments(agent: Any, param: Any, col_slice: slice | None = None) -> None:
     import torch
 
-    for opt_name in ("policy_optimizer", "optimizer"):
+    for opt_name in ("policy_optimizer", "value_optimizer", "optimizer"):
         opt = getattr(agent, opt_name, None)
         if opt is not None and hasattr(opt, "state") and param in opt.state:
             for key in ("exp_avg", "exp_avg_sq", "max_exp_avg_sq"):
@@ -148,6 +149,19 @@ def _apply_checkpoint_and_resets(agent: Any, args_cli: argparse.Namespace, lr: f
             with torch.no_grad():
                 first_linear.weight.data[:, base_in : base_in + d_bins].zero_()
                 _zero_optimizer_param_moments(agent, first_linear.weight, slice(base_in, base_in + d_bins))
+
+    if getattr(args_cli, "reset_pass_weights", False):
+        pass_col = int(agent.policy.num_keypoints) * 2 + 2
+        p_lin = agent.policy.policy_head[0]
+        if hasattr(p_lin, "weight") and p_lin.weight.ndim == 2 and p_lin.weight.shape[1] > pass_col:
+            with torch.no_grad():
+                p_lin.weight.data[:, pass_col : pass_col + 1].zero_()
+                _zero_optimizer_param_moments(agent, p_lin.weight, slice(pass_col, pass_col + 1))
+        v_lin = getattr(agent.value, "critic_head", [None])[0]
+        if hasattr(v_lin, "weight") and v_lin.weight.ndim == 2 and v_lin.weight.shape[1] > 2:
+            with torch.no_grad():
+                v_lin.weight.data[:, 2:3].zero_()
+                _zero_optimizer_param_moments(agent, v_lin.weight, slice(2, 3))
 
 
 def _export_marl_env_vars(args_cli: argparse.Namespace) -> None:

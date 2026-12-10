@@ -440,37 +440,59 @@ def test_fault_credit_assignment_3d_hills_and_timeout():
 
 
 def test_stage3_aborts_timeouts_stop_bar_and_junction_entry_steps():
-    """Verify aborted passes yield 0 bonus, timer caps 90/65, C2 vs J55 stop-bar white rules, and entry_steps fault."""
+    """Verify aborted passes allow safe retry, timer caps 320/120, pass_cmd, cold-start launch, C2/J55 & entry_steps."""
+    from arcproLab.mdp.marl_rewards import PASS_ABORT_COOLDOWN_STEPS, PASS_MAX_STEPS_LEFT, PASS_MAX_STEPS_RETURN
+
     E, N = 1, 2
     sm = OvertakeStateMachine(E, N, device="cpu")
     for _ in range(25):
         out = _step_fsm(sm, marl_stage=3)
     assert int(out["pass_phase"][0, 0].item()) == 1
+    assert float(out["pass_cmd"][0, 0].item()) == pytest.approx(1.0)
 
-    # Oncoming within 3m aborts 1 -> 2 even before s > target_s + 0.65; return completes with 0.0 bonus!
+    # Cold-start launch shaping: at v=0 during PASS_LEFT, full throttle + left steer strictly beats braking
+    r_launch, _, _ = _call_rewards(
+        E, N, marl_stage=3, speed=torch.zeros((E, N)), wp_delta=torch.zeros((E, N)),
+        raw_actions=torch.tensor([[[1.0, 1.0], [0.0, 0.0]]]), overtake_out=out,
+    )
+    r_park, _, _ = _call_rewards(
+        E, N, marl_stage=3, speed=torch.zeros((E, N)), wp_delta=torch.zeros((E, N)),
+        raw_actions=torch.tensor([[[0.0, -1.0], [0.0, 0.0]]]), overtake_out=out,
+    )
+    assert float(r_launch[0, 0].item()) > float(r_park[0, 0].item()) + 1.5
+
+    # Oncoming within 3m aborts 1 -> 2 even before s > target_s + 0.65; return completes with 0.0 bonus and allows retry!
     out_ab = _step_fsm(sm, marl_stage=3, oncoming_clear_3m=torch.zeros((E, N), dtype=torch.bool))
     assert int(out_ab["pass_phase"][0, 0].item()) == 2
+    assert float(out_ab["pass_cmd"][0, 0].item()) == pytest.approx(-1.0)
     assert float(out_ab["pass_corridor_clear"][0, 0].item()) == 0.0
     for _ in range(3):
         out_ab_ret = _step_fsm(sm, marl_stage=3, lat_err=torch.zeros((E, N)), dist_y=torch.full((E, N), 0.21))
     assert int(out_ab_ret["pass_phase"][0, 0].item()) == 0
+    assert float(out_ab_ret["pass_cmd"][0, 0].item()) == pytest.approx(0.0)
     assert float(out_ab_ret["overtake_complete_bonus"][0, 0].item()) == 0.0
+    assert bool(out_ab_ret["pass_used_for_lead"][0, 0].item()) is False
+    assert int(sm.pass_cooldown[0, 0].item()) == PASS_ABORT_COOLDOWN_STEPS
+    for _ in range(PASS_ABORT_COOLDOWN_STEPS + 1):
+        out_retry = _step_fsm(sm, marl_stage=3)
+    assert int(out_retry["pass_phase"][0, 0].item()) == 1
 
-    # Phase 1 max_steps=90 and Phase 2 max_steps=65 caps
+    # Phase 1 max_steps and Phase 2 max_steps caps (timeout burns peer so agent cannot park forever)
     sm.reset()
     for _ in range(25):
         _step_fsm(sm, marl_stage=3)
-    for t in range(1, 90):
+    for _ in range(1, PASS_MAX_STEPS_LEFT):
         out_t1 = _step_fsm(sm, marl_stage=3)
         assert int(out_t1["pass_phase"][0, 0].item()) == 1
     out_t1_cap = _step_fsm(sm, marl_stage=3)
     assert int(out_t1_cap["pass_phase"][0, 0].item()) == 2
-    for t in range(1, 65):
+    for _ in range(1, PASS_MAX_STEPS_RETURN):
         out_t2 = _step_fsm(sm, marl_stage=3, lat_err=torch.full((E, N), 0.30))
         assert int(out_t2["pass_phase"][0, 0].item()) == 2
     out_t2_cap = _step_fsm(sm, marl_stage=3, lat_err=torch.full((E, N), 0.30))
     assert int(out_t2_cap["pass_phase"][0, 0].item()) == 0
     assert float(out_t2_cap["overtake_complete_bonus"][0, 0].item()) == 0.0
+    assert bool(out_t2_cap["pass_used_for_lead"][0, 0].item()) is True
 
     # Stop-bar white permeability: C2 stop-bar exempts white, J55 4-way junction remains 100% lethal
     cx55, cy55 = JUNCTION_55_CENTER

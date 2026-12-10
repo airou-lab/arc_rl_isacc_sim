@@ -27,8 +27,8 @@ except ImportError:
 
 PASS_INACTIVE, PASS_LEFT, PASS_RETURNING = 0, 1, 2
 PASS_LAT_TARGET_M, PASS_MAX_LAT_ERR_M, PASS_WHITE_WARN_MARGIN_M = 0.40, 0.68, 0.12
-PASS_MAX_STEPS_LEFT, PASS_MAX_STEPS_RETURN, PASS_RETURN_RAMP_STEPS = 90, 65, 25
-PASS_COOLDOWN_STEPS, PASS_STALL_TRIGGER_STEPS = 250, 25
+PASS_MAX_STEPS_LEFT, PASS_MAX_STEPS_RETURN, PASS_RETURN_RAMP_STEPS = 320, 120, 25
+PASS_COOLDOWN_STEPS, PASS_ABORT_COOLDOWN_STEPS, PASS_STALL_TRIGGER_STEPS = 250, 25, 25
 PASS_CLEAR_MARGIN_M, PASS_COMPLETE_BONUS = 0.65, 25.0
 MAX_LAT_ERR_FOUR_WAY_JCT, TERMINATION_PENALTY_VAL = 0.55, 400.0
 
@@ -87,10 +87,11 @@ class OvertakeStateMachine:
         self.pass_timer = torch.zeros((E, N), dtype=torch.long, device=dev)
         self.return_timer = torch.zeros((E, N), dtype=torch.long, device=dev)
         self.rhd_clean_steps = torch.zeros((E, N), dtype=torch.long, device=dev)
+        self.pass_aborted = torch.zeros((E, N), dtype=torch.bool, device=dev)
 
     def reset(self, env_ids: torch.Tensor | None = None) -> None:
         if env_ids is None:
-            for buf in (self.lead_stall_steps, self.pass_cooldown, self.pass_phase, self.pass_timer, self.return_timer, self.rhd_clean_steps):
+            for buf in (self.lead_stall_steps, self.pass_cooldown, self.pass_phase, self.pass_timer, self.return_timer, self.rhd_clean_steps, self.pass_aborted):
                 buf.zero_()
             self.pass_used_for_peer.zero_()
             self.target_peer_idx.fill_(-1)
@@ -98,8 +99,8 @@ class OvertakeStateMachine:
         ids = env_ids.to(device=self.device, dtype=torch.long).view(-1)
         if ids.numel() == 0:
             return
-        for buf in (self.lead_stall_steps, self.pass_cooldown, self.pass_phase, self.pass_timer, self.return_timer, self.rhd_clean_steps):
-            buf[ids] = 0
+        for buf in (self.lead_stall_steps, self.pass_cooldown, self.pass_phase, self.pass_timer, self.return_timer, self.rhd_clean_steps, self.pass_aborted):
+            buf[ids] = False if buf.dtype == torch.bool else 0
         self.pass_used_for_peer[ids] = False
         self.target_peer_idx[ids] = -1
 
@@ -139,34 +140,40 @@ class OvertakeStateMachine:
         in_p1 = phase_prev == PASS_LEFT
         self.pass_timer = torch.where(in_p1, self.pass_timer + 1, self.pass_timer)
         target_s_p12 = _gather_target_s(peer_s, self.target_peer_idx, dev)
-        p1_to_p2 = in_p1 & ((ego_s_f > target_s_p12 + PASS_CLEAR_MARGIN_M) | (self.pass_timer >= PASS_MAX_STEPS_LEFT) | (~clr_3m))
+        cleared_lead = ego_s_f > target_s_p12 + PASS_CLEAR_MARGIN_M
+        p1_abort = in_p1 & (~cleared_lead) & (~clr_3m) & (self.pass_timer < PASS_MAX_STEPS_LEFT)
+        p1_to_p2 = in_p1 & (cleared_lead | (self.pass_timer >= PASS_MAX_STEPS_LEFT) | (~clr_3m))
 
         in_p2 = phase_prev == PASS_RETURNING
         self.return_timer = torch.where(in_p2, self.return_timer + 1, self.return_timer)
         clean_rhd = (lat_f <= 0.15) & (dy_f >= 0.16)
         self.rhd_clean_steps = torch.where(in_p2, torch.where(clean_rhd, self.rhd_clean_steps + 1, torch.zeros_like(self.rhd_clean_steps)), self.rhd_clean_steps)
         p2_to_p0 = in_p2 & ((self.rhd_clean_steps >= 3) | (self.return_timer >= PASS_MAX_STEPS_RETURN))
-        bonus = torch.where(
-            p2_to_p0 & (self.rhd_clean_steps >= 3) & (ego_s_f > target_s_p12 + PASS_CLEAR_MARGIN_M),
-            torch.full((E, N), PASS_COMPLETE_BONUS, dtype=torch.float32, device=dev),
-            torch.zeros((E, N), dtype=torch.float32, device=dev),
-        )
+        completed_pass = p2_to_p0 & (self.rhd_clean_steps >= 3) & cleared_lead
+        bonus = torch.where(completed_pass, torch.full((E, N), PASS_COMPLETE_BONUS, dtype=torch.float32, device=dev), torch.zeros((E, N), dtype=torch.float32, device=dev))
+        burn_peer = p2_to_p0 & (~self.pass_aborted | completed_pass | (self.return_timer >= PASS_MAX_STEPS_RETURN))
 
         if bool(pass_allowed.any().item()):
             e_i, a_i = torch.nonzero(pass_allowed, as_tuple=True)
             t_i = lead_idx[e_i, a_i]
-            self.pass_used_for_peer[e_i, a_i, t_i] = True
-            self.target_peer_idx[e_i, a_i], self.pass_phase[e_i, a_i] = t_i, PASS_LEFT
+            self.target_peer_idx[e_i, a_i], self.pass_phase[e_i, a_i], self.pass_aborted[e_i, a_i] = t_i, PASS_LEFT, False
             self.pass_timer[e_i, a_i], self.return_timer[e_i, a_i], self.rhd_clean_steps[e_i, a_i] = 0, 0, 0
         if bool(p1_to_p2.any().item()):
             self.pass_phase = torch.where(p1_to_p2, torch.full_like(self.pass_phase, PASS_RETURNING), self.pass_phase)
+            self.pass_aborted = torch.where(p1_to_p2, p1_abort, self.pass_aborted)
             self.pass_timer = torch.where(p1_to_p2, torch.zeros_like(self.pass_timer), self.pass_timer)
             self.return_timer = torch.where(p1_to_p2, torch.zeros_like(self.return_timer), self.return_timer)
             self.rhd_clean_steps = torch.where(p1_to_p2, torch.zeros_like(self.rhd_clean_steps), self.rhd_clean_steps)
         if bool(p2_to_p0.any().item()):
+            if bool(burn_peer.any().item()):
+                be_i, ba_i = torch.nonzero(burn_peer, as_tuple=True)
+                bt_i = torch.clamp(self.target_peer_idx[be_i, ba_i], 0, max(0, N - 1))
+                self.pass_used_for_peer[be_i, ba_i, bt_i] = True
+            cd_val = torch.where(self.pass_aborted & (~completed_pass), torch.full_like(self.pass_cooldown, PASS_ABORT_COOLDOWN_STEPS), torch.full_like(self.pass_cooldown, PASS_COOLDOWN_STEPS))
             self.pass_phase = torch.where(p2_to_p0, torch.full_like(self.pass_phase, PASS_INACTIVE), self.pass_phase)
             self.target_peer_idx = torch.where(p2_to_p0, torch.full_like(self.target_peer_idx, -1), self.target_peer_idx)
-            self.pass_cooldown = torch.where(p2_to_p0, torch.full_like(self.pass_cooldown, PASS_COOLDOWN_STEPS), self.pass_cooldown)
+            self.pass_cooldown = torch.where(p2_to_p0, cd_val, self.pass_cooldown)
+            self.pass_aborted = torch.where(p2_to_p0, torch.zeros_like(self.pass_aborted), self.pass_aborted)
             for attr in ("pass_timer", "return_timer", "rhd_clean_steps"):
                 cur = getattr(self, attr)
                 setattr(self, attr, torch.where(p2_to_p0, torch.zeros_like(cur), cur))
@@ -174,13 +181,15 @@ class OvertakeStateMachine:
         in_pass = self.pass_phase > PASS_INACTIVE
         ramp = PASS_LAT_TARGET_M * torch.clamp(1.0 - self.return_timer.float() / float(PASS_RETURN_RAMP_STEPS), 0.0, 1.0)
         lat_target = torch.where(self.pass_phase == PASS_LEFT, torch.full((E, N), PASS_LAT_TARGET_M, device=dev), torch.where(self.pass_phase == PASS_RETURNING, ramp, torch.zeros((E, N), device=dev)))
+        pass_cmd = torch.where(self.pass_phase == PASS_LEFT, torch.ones((E, N), device=dev), torch.where(self.pass_phase == PASS_RETURNING, -torch.ones((E, N), device=dev), torch.zeros((E, N), device=dev)))
+        used_now = torch.gather(self.pass_used_for_peer, 2, safe_lead.unsqueeze(-1)).squeeze(-1) & valid_lead
         return {
             "pass_phase": self.pass_phase.clone(), "lat_target": lat_target, "exempt_yellow": in_pass.clone(),
             "exclude_peer_idx": torch.where(in_pass, self.target_peer_idx, torch.full_like(self.target_peer_idx, -1)),
             "max_lat_err": torch.where(in_pass, torch.full((E, N), PASS_MAX_LAT_ERR_M, device=dev), torch.full((E, N), MAX_LAT_ERR_DEFAULT, device=dev)),
             "white_warn_margin": torch.where(in_pass, torch.full((E, N), PASS_WHITE_WARN_MARGIN_M, device=dev), torch.full((E, N), BOUNDARY_WARN_MARGIN, device=dev)),
             "linger_penalty_mask": (self.pass_phase == PASS_RETURNING) & (self.return_timer > PASS_RETURN_RAMP_STEPS) & (lat_f > 0.15),
-            "overtake_complete_bonus": bonus, "pass_allowed": pass_allowed,
+            "overtake_complete_bonus": bonus, "pass_allowed": pass_allowed, "pass_cmd": pass_cmd, "pass_used_for_lead": used_now,
             "pass_corridor_clear": ((pass_allowed | in_pass) & torch.where(in_pass, clr_3m, clr_5m)).to(dtype=torch.float32),
         }
 
@@ -396,7 +405,8 @@ def compute_marl_step_rewards(
     spd_m = torch.exp(-2.0 * torch.abs(spd_f - tgt_cv)) * torch.where(~is_yield_stop, torch.ones_like(spd_f), torch.exp(-2.0 * red_ex))
     in_exp_zone = in_jct | (kap_f.abs() > 0.15) | (lk_kap_f.abs() > 0.15)
     act_guid = torch.where(is_yield_stop, steer_m * spd_m, torch.where(in_exp_zone, steer_m * spd_m, torch.exp(-25.0 * torch.square(steer - tgt_steer))))
-    r_expert = 100.0 * act_guid * torch.where(~is_yield_stop, vel_gate, torch.ones_like(vel_gate)) * dt
+    exp_gate = torch.where(in_pass, torch.clamp(vel_gate, min=0.25), vel_gate)
+    r_expert = 100.0 * act_guid * torch.where(~is_yield_stop, exp_gate, torch.ones_like(vel_gate)) * dt
 
     in_str_z = (~(in_exp_zone | (tok_f.abs() >= 0.1)) | is_yield_stop) & (~in_pass)
     r_zero_str = torch.where(in_str_z, -40.0 * torch.square(steer) * torch.exp(-torch.square(eff_lat / 0.04)) * dt, torch.zeros_like(steer))
@@ -407,9 +417,10 @@ def compute_marl_step_rewards(
     r_pbrs = 0.99 * phi_now - prev_phi
 
     r_linger = torch.where(linger_mask, torch.full_like(spd_f, -25.0 * dt), torch.zeros_like(spd_f))
+    r_pass_launch = torch.where(in_pass & (spd_f < 0.25), 30.0 * torch.clamp(drive, min=-1.0, max=1.0) * dt, torch.zeros_like(spd_f))
     total = (
         r_prog + r_lat + r_head + r_bound + r_stat + r_speed + r_cent + r_expert + r_zero_str
-        + r_rss + r_ttc + r_pbrs + r_vis_ttc + r_vis_brake + r_linger + overtake_bonus
+        + r_rss + r_ttc + r_pbrs + r_vis_ttc + r_vis_brake + r_linger + r_pass_launch + overtake_bonus
         + 25.0 * exited_b.to(dtype=torch.float32) - TERMINATION_PENALTY_VAL * fault_b.to(dtype=torch.float32)
     )
     return torch.nan_to_num(total, nan=0.0, posinf=0.0, neginf=0.0), phi_now, next_stat_tmr

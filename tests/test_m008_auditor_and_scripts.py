@@ -377,12 +377,14 @@ def test_train_marl_warmstart_18d_to_24d_and_resume_adam_reset(tmp_path):
     resume_ckpt = tmp_path / "marl_resume.pt"
     torch.save({name: mod.state_dict() for name, mod in agent.checkpoint_modules.items()}, resume_ckpt)
 
-    res_args = train_marl.build_arg_parser().parse_args(["--resume", str(resume_ckpt), "--reset_log_std", "-0.25"])
+    res_args = train_marl.build_arg_parser().parse_args(["--resume", str(resume_ckpt), "--reset_log_std", "-0.25", "--reset_pass_weights"])
     train_marl._apply_checkpoint_and_resets(agent, res_args, lr=3e-4, device="cpu")
     assert torch.allclose(agent.policy.log_std_parameter, torch.full((2,), -0.25))
     p_state = agent.policy_optimizer.state[agent.policy.log_std_parameter]
     assert p_state["exp_avg"].abs().sum().item() == 0.0
     assert p_state["exp_avg_sq"].abs().sum().item() == 0.0
+    assert float(agent.policy.policy_head[0].weight[:, 66].abs().max().item()) == 0.0
+    assert float(agent.value.critic_head[0].weight[:, 2].abs().max().item()) == 0.0
 
 
 def test_m008_auditor_state_reads_stage_reset_hill_stations_and_stalled_holding():

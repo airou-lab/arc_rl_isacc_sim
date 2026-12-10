@@ -334,6 +334,15 @@ def test_compute_marl_fleet_metrics_24d_critic_and_mirror_parity():
     assert 0.10 < float(m_s3["peer2_d_gap_norm"][0, 0].item()) < 0.50
     assert float(m_s3["peer2_lat_signed"][0, 0].item()) > 0.25
 
+    # Oncoming peer 2.5m BEHIND ego (s=1.0 vs ego s=3.5) must NOT falsely block oncoming_clear_4p5m
+    pos_b, _, yaw_b = sample_route_pose_3d(graph, torch.full((1, 3), rid0, dtype=torch.long), torch.tensor([[3.5, 4.6, 1.0]]))
+    left_vb = torch.stack([-torch.sin(yaw_b[:, 2]), torch.cos(yaw_b[:, 2])], dim=-1)
+    pos_b[:, 2, :2] = pos_b[:, 2, :2] + 0.41 * left_vb
+    yaw_b[:, 2] = yaw_b[:, 2] + math.pi
+    m_behind = compute_marl_fleet_metrics(graph, pos_b, yaw_b, spd[0:1], rids[0:1], stage=3)
+    assert bool(m_behind["oncoming_clear_4p5m"][0, 0].item()) is True
+    assert bool(m_behind["pass_allowed"][0, 0].item()) is True
+
     critic_24 = build_marl_critic_state(base_12, m_s3)
     assert critic_24.shape == (2, 3, 24)
     assert torch.isfinite(critic_24).all()

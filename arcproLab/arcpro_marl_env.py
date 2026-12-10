@@ -141,6 +141,8 @@ class ARCProDirectMARLEnv(DirectMARLEnv):
             mat_cfg = sim_utils.PreviewSurfaceCfg(diffuse_color=AGENT_CHASSIS_COLORS[i % len(AGENT_CHASSIS_COLORS)], roughness=0.45, metallic=0.1)
             mat_cfg.func(mat_path, mat_cfg)
             sim_utils.bind_visual_material(f"{self.scene.env_prim_paths[0]}/Robot_{i}/Chassis", mat_path, stronger_than_descendants=True)
+            deck_cfg = sim_utils.CuboidCfg(size=(0.26, 0.16, 0.090), visual_material=mat_cfg)
+            deck_cfg.func(f"{self.scene.env_prim_paths[0]}/Robot_{i}/Chassis/ElectronicsDeck", deck_cfg, translation=(-0.03, 0.0, 0.068))
             chassis = f"{self.scene.env_regex_ns}/Robot_{i}/Chassis"
             self.scene.sensors[f"contact_forces_{i}"] = ContactSensor(ContactSensorCfg(prim_path=chassis, update_period=0.0, history_length=3, debug_vis=False))
             self.scene.sensors[f"ground_contact_{i}"] = ContactSensor(ContactSensorCfg(prim_path=chassis, filter_prim_paths_expr=["/World/defaultGroundPlane"], update_period=0.0, history_length=3, debug_vis=False))
@@ -195,7 +197,7 @@ class ARCProDirectMARLEnv(DirectMARLEnv):
                     torch.ones((e_num, 1), dtype=torch.bool, device=dev), torch.zeros((e_num, 1), dtype=torch.bool, device=dev))
         k_peers, batch, ds = n_agents - 1, e_num * n_agents, float(self.graph.ds)
         peer_idx = torch.nonzero(~torch.eye(n_agents, dtype=torch.bool, device=dev), as_tuple=False)[:, 1].view(n_agents, k_peers)
-        n_s = int(math.ceil(5.2 / (ds * 4))) + 1
+        n_s = int(math.ceil(6.6 / (ds * 4))) + 1
         rids_b, wps_b = route_ids.reshape(batch).clamp(0, self.graph.route_waypoints.shape[0] - 1), wp_idx.reshape(batch).clamp(min=0)
         sample_idx = torch.minimum(wps_b.unsqueeze(1) + torch.arange(n_s, device=dev, dtype=torch.long).unsqueeze(0) * 4, (self.graph.route_lengths[rids_b] - 1).unsqueeze(1))
         wps = self.graph.route_waypoints[rids_b.unsqueeze(1), sample_idx]
@@ -206,10 +208,11 @@ class ARCProDirectMARLEnv(DirectMARLEnv):
         b_ar = torch.arange(batch, device=dev).unsqueeze(1).expand(batch, k_peers)
         delta_s = (sample_idx[b_ar, best_s] - wps_b.unsqueeze(1)).float() * ds
         rel, m_hdg = peer_xy - wp_xy[b_ar, best_s], hdg[b_ar, best_s]
+        delta_s = delta_s + torch.cos(m_hdg) * rel[..., 0] + torch.sin(m_hdg) * rel[..., 1]
         n_opp = -torch.sin(m_hdg) * rel[..., 0] + torch.cos(m_hdg) * rel[..., 1]
 
         opp_band = (n_opp >= 0.15) & (n_opp <= 0.75) & (delta_s >= -0.50)
-        clear_5m, clear_3m = ~(opp_band & (delta_s <= 5.0)).any(dim=1).view(e_num, n_agents), ~(opp_band & (delta_s <= 3.0)).any(dim=1).view(e_num, n_agents)
+        clear_5m, clear_3m = ~(opp_band & (delta_s <= 6.2)).any(dim=1).view(e_num, n_agents), ~(opp_band & (delta_s <= 3.0)).any(dim=1).view(e_num, n_agents)
         h_cos, in_j_b = torch.cos(peer_yaw - m_hdg), in_jct.reshape(batch, 1)
         in_lane = torch.where(in_j_b, (delta_s > 0.05) & (delta_s <= 2.50) & (n_opp.abs() < 0.32), (delta_s > 0.05) & (delta_s <= 3.0) & (n_opp.abs() < 0.22) & ((h_cos > 0.30) | (peer_spd < 0.05)))
         min_s, min_k = torch.where(in_lane, delta_s, torch.full_like(delta_s, 100.0)).min(dim=1)
@@ -268,7 +271,10 @@ class ARCProDirectMARLEnv(DirectMARLEnv):
         if step_fsm:
             d_jct = torch.minimum(torch.norm(pos_en[..., :2] - self._j55_xy, dim=-1), torch.norm(pos_en[..., :2] - self._j18_xy, dim=-1))
             self._overtake_out = self.overtake_sm.step(marl_stage=int(self.cfg.marl_stage), opp_in_lane=fleet["opp_in_lane"], lead_peer_idx=lead_peer_idx, d_gap_lead=fleet["d_gap_lead"], v_lead=fleet["v_lead"], kappa=kappa, lookahead_kappa=look_kappa, dist_to_junction=d_jct, in_stop_bar_app=in_sb_app, go_signal=self._go_signal, oncoming_clear_5m=clear_5m, oncoming_clear_3m=clear_3m, ego_s=s_m, peer_s=s_m, lat_err=lat_err, dist_y=dist_y)
-        self._tel_12d = torch.nan_to_num(torch.stack([turn_tokens, self._go_signal, torch.zeros_like(self._go_signal), tel_speed, yaw_rate, self._eff_actions[..., 0], self._eff_actions[..., 1], lat_vel_b, lat_err, head_err, look_kappa, self._distance], dim=-1), nan=0.0, posinf=0.0, neginf=0.0)
+        pass_cmd = self._overtake_out["pass_cmd"] if (step_fsm and int(self.cfg.marl_stage) >= 3 and self._overtake_out) else torch.zeros_like(self._go_signal)
+        if step_fsm and int(self.cfg.marl_stage) >= 3 and self._overtake_out:
+            fleet["pass_corridor_clear"] = self._overtake_out["pass_corridor_clear"]
+        self._tel_12d = torch.nan_to_num(torch.stack([turn_tokens, self._go_signal, pass_cmd, tel_speed, yaw_rate, self._eff_actions[..., 0], self._eff_actions[..., 1], lat_vel_b, lat_err, head_err, look_kappa, self._distance], dim=-1), nan=0.0, posinf=0.0, neginf=0.0)
         self._critic_24d, self._fleet_metrics = build_marl_critic_state(self._tel_12d, fleet), fleet
         self._step_cache = {"pos_en": pos_en, "phys_yaw": phys_yaw, "tel_speed": tel_speed, "fwd_speed": fwd_speed, "s_m": s_m, "lat_err": lat_err, "head_err": head_err, "kappa": kappa, "look_kappa": look_kappa, "dist_y": dist_y, "dist_w": dist_w, "dist_g": dist_g, "turn_tokens": turn_tokens, "just_exited": just_exited, "ground_force": ground_force, "cam_vis": cam_vis, "clear_5m": clear_5m, "wp_idx": wp_idx, "in_sb_app": in_sb_app}
 
@@ -284,7 +290,11 @@ class ARCProDirectMARLEnv(DirectMARLEnv):
     def _get_dones(self) -> tuple[dict[AgentID, torch.Tensor], dict[AgentID, torch.Tensor]]:
         sc, fleet, n_agents = self._step_cache, self._fleet_metrics, int(self.cfg.num_agents)
         is_yielding_jct = self.go_signal_manager.unarbitrated_mask.unsqueeze(1) & sc["in_sb_app"] & (fleet["jct_conflict_ttc_inv"] > (1.0 / 2.2)) & (fleet["jct_priority_rank_norm"] > 0.5)
-        holding = (~(self._go_signal > 0.5)) | fleet["is_blocked_by_lead"] | is_yielding_jct | self.stalled_agent_mask
+        s3 = int(self.cfg.marl_stage) >= 3
+        in_pass = (self.overtake_sm.pass_phase > 0) if s3 else torch.zeros_like(self._go_signal, dtype=torch.bool)
+        used_pass = self._overtake_out.get("pass_used_for_lead", torch.zeros_like(in_pass)) if (s3 and self._overtake_out) else torch.zeros_like(in_pass)
+        blocked_ok = fleet["is_blocked_by_lead"] & (~in_pass) & (~(used_pass & (fleet["v_lead"] < 0.12) & sc["clear_5m"]))
+        holding = (~(self._go_signal > 0.5)) | blocked_ok | is_yielding_jct | self.stalled_agent_mask
         dones_out = compute_marl_step_dones(
             marl_stage=int(self.cfg.marl_stage), obs_pos_local=sc["pos_en"], obs_yaw_travel=sc["phys_yaw"], speeds=sc["fwd_speed"],
             edge_ids=self.road_manager.agent_edge_ids, s_m=sc["s_m"], lat_err=sc["lat_err"], dist_y=sc["dist_y"], dist_w=sc["dist_w"], dist_g=sc["dist_g"],
