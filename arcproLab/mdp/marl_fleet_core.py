@@ -169,7 +169,7 @@ def sample_conflict_free_marl_spawns(
     if N < 1:
         raise ValueError(f"num_agents must be >= 1, got {num_agents}")
     dev = torch.device(device)
-    cdf = (0.20, 0.50, 0.60, 1.00) if int(stage) >= 3 else (0.35 / 0.90, 0.75 / 0.90, 1.00, 1.00)
+    cdf = (0.25, 0.60, 0.75, 1.00) if int(stage) >= 3 else (0.35 / 0.90, 0.75 / 0.90, 1.00, 1.00)
 
     pos_out = torch.zeros((E, N, 3), dtype=torch.float32, device=dev)
     quat_out = torch.zeros((E, N, 4), dtype=torch.float32, device=dev)

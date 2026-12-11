@@ -404,8 +404,9 @@ def compute_marl_step_rewards(
     tgt_cv = torch.where(~is_yield_stop, base_cv, torch.zeros_like(spd_f))
     spd_m = torch.exp(-2.0 * torch.abs(spd_f - tgt_cv)) * torch.where(~is_yield_stop, torch.ones_like(spd_f), torch.exp(-2.0 * red_ex))
     in_exp_zone = in_jct | (kap_f.abs() > 0.15) | (lk_kap_f.abs() > 0.15)
-    act_guid = torch.where(is_yield_stop, steer_m * spd_m, torch.where(in_exp_zone, steer_m * spd_m, torch.exp(-25.0 * torch.square(steer - tgt_steer))))
-    exp_gate = torch.where(in_pass, torch.clamp(vel_gate, min=0.25), vel_gate)
+    pass_guid = torch.exp(-3.0 * torch.square(steer - tgt_steer))
+    act_guid = torch.where(is_yield_stop, steer_m * spd_m, torch.where(in_pass, pass_guid, torch.where(in_exp_zone, steer_m * spd_m, torch.exp(-25.0 * torch.square(steer - tgt_steer)))))
+    exp_gate = torch.where(in_pass, torch.clamp(vel_gate, min=0.50), vel_gate)
     r_expert = 100.0 * act_guid * torch.where(~is_yield_stop, exp_gate, torch.ones_like(vel_gate)) * dt
 
     in_str_z = (~(in_exp_zone | (tok_f.abs() >= 0.1)) | is_yield_stop) & (~in_pass)
@@ -417,7 +418,8 @@ def compute_marl_step_rewards(
     r_pbrs = 0.99 * phi_now - prev_phi
 
     r_linger = torch.where(linger_mask, torch.full_like(spd_f, -25.0 * dt), torch.zeros_like(spd_f))
-    r_pass_launch = torch.where(in_pass & (spd_f < 0.25), 30.0 * torch.clamp(drive, min=-1.0, max=1.0) * dt, torch.zeros_like(spd_f))
+    launch_drive = torch.where(drive > 0.0, torch.clamp(drive, max=1.0) * pass_guid, torch.clamp(drive, min=-1.0))
+    r_pass_launch = torch.where(in_pass & (spd_f < 0.25), 30.0 * launch_drive * dt, torch.zeros_like(spd_f))
     total = (
         r_prog + r_lat + r_head + r_bound + r_stat + r_speed + r_cent + r_expert + r_zero_str
         + r_rss + r_ttc + r_pbrs + r_vis_ttc + r_vis_brake + r_linger + r_pass_launch + overtake_bonus

@@ -274,7 +274,8 @@ class ARCProDirectMARLEnv(DirectMARLEnv):
         pass_cmd = self._overtake_out["pass_cmd"] if (step_fsm and int(self.cfg.marl_stage) >= 3 and self._overtake_out) else torch.zeros_like(self._go_signal)
         if step_fsm and int(self.cfg.marl_stage) >= 3 and self._overtake_out:
             fleet["pass_corridor_clear"] = self._overtake_out["pass_corridor_clear"]
-        self._tel_12d = torch.nan_to_num(torch.stack([turn_tokens, self._go_signal, pass_cmd, tel_speed, yaw_rate, self._eff_actions[..., 0], self._eff_actions[..., 1], lat_vel_b, lat_err, head_err, look_kappa, self._distance], dim=-1), nan=0.0, posinf=0.0, neginf=0.0)
+        eff_turn_tokens = torch.where(pass_cmd != 0.0, -pass_cmd, turn_tokens)
+        self._tel_12d = torch.nan_to_num(torch.stack([eff_turn_tokens, self._go_signal, pass_cmd, tel_speed, yaw_rate, self._eff_actions[..., 0], self._eff_actions[..., 1], lat_vel_b, lat_err, head_err, look_kappa, self._distance], dim=-1), nan=0.0, posinf=0.0, neginf=0.0)
         self._critic_24d, self._fleet_metrics = build_marl_critic_state(self._tel_12d, fleet), fleet
         self._step_cache = {"pos_en": pos_en, "phys_yaw": phys_yaw, "tel_speed": tel_speed, "fwd_speed": fwd_speed, "s_m": s_m, "lat_err": lat_err, "head_err": head_err, "kappa": kappa, "look_kappa": look_kappa, "dist_y": dist_y, "dist_w": dist_w, "dist_g": dist_g, "turn_tokens": turn_tokens, "just_exited": just_exited, "ground_force": ground_force, "cam_vis": cam_vis, "clear_5m": clear_5m, "wp_idx": wp_idx, "in_sb_app": in_sb_app}
 

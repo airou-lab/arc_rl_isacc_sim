@@ -537,3 +537,67 @@ def test_stage3_aborts_timeouts_stop_bar_and_junction_entry_steps():
             assert d_roll["stagnated"][0].tolist() == [False, True]
 
 
+def test_stage3_odd_parity_pass_steering_and_gated_launch():
+    """Verify steer-gated r_pass_launch blocks straight ramming and slot-0 odd-parity pass cue preserves equivariance."""
+    import gymnasium as gym
+    from agents.skrl_models import ARCProActor, synthesize_road_image
+    from mdp.track_topology import ACTION_MIRROR_SIGNS, TELEMETRY_MIRROR_SIGNS
+
+    E, N = 1, 2
+    sm = OvertakeStateMachine(E, N, device="cpu")
+    for _ in range(25):
+        out = _step_fsm(sm, marl_stage=3)
+    assert int(out["pass_phase"][0, 0].item()) == 1
+
+    # Full left pull-out > partial left pull-out > straight ramming > sitting parked
+    r_full, _, _ = _call_rewards(
+        E, N, marl_stage=3, speed=torch.zeros((E, N)), wp_delta=torch.zeros((E, N)),
+        raw_actions=torch.tensor([[[1.0, 1.0], [0.0, 0.0]]]), overtake_out=out,
+    )
+    r_partial, _, _ = _call_rewards(
+        E, N, marl_stage=3, speed=torch.zeros((E, N)), wp_delta=torch.zeros((E, N)),
+        raw_actions=torch.tensor([[[0.3, 1.0], [0.0, 0.0]]]), overtake_out=out,
+    )
+    r_ram, _, _ = _call_rewards(
+        E, N, marl_stage=3, speed=torch.zeros((E, N)), wp_delta=torch.zeros((E, N)),
+        raw_actions=torch.tensor([[[0.0, 1.0], [0.0, 0.0]]]), overtake_out=out,
+    )
+    r_park, _, _ = _call_rewards(
+        E, N, marl_stage=3, speed=torch.zeros((E, N)), wp_delta=torch.zeros((E, N)),
+        raw_actions=torch.tensor([[[0.0, -1.0], [0.0, 0.0]]]), overtake_out=out,
+    )
+    assert float(r_full[0, 0].item()) > float(r_partial[0, 0].item()) + 1.0
+    assert float(r_partial[0, 0].item()) > float(r_ram[0, 0].item()) + 0.25
+    assert float(r_ram[0, 0].item()) > float(r_park[0, 0].item()) + 0.50
+
+    # Verify arcpro_marl_env routes -pass_cmd into odd-parity slot 0 while preserving <450 LOC
+    env_path = os.path.join(ARCPRO_LAB_DIR, "arcpro_marl_env.py")
+    with open(env_path, "r", encoding="utf-8") as fp:
+        env_src = fp.read()
+    assert "eff_turn_tokens = torch.where(pass_cmd != 0.0, -pass_cmd, turn_tokens)" in env_src
+    assert len(env_src.splitlines()) < 450
+
+    # Verify equivariant ARCProActor preserves exact mirror symmetry AND non-zero steering authority on (slot0=-pass_cmd, slot2=pass_cmd)
+    torch.manual_seed(7)
+    obs_space = gym.spaces.Box(low=-float("inf"), high=float("inf"), shape=(25132,))
+    act_space = gym.spaces.Box(low=-1.0, high=1.0, shape=(2,))
+    actor = ARCProActor(obs_space, act_space, device="cpu", equivariant=True, depth_bins=32)
+    actor.eval()
+    img_sym = synthesize_road_image("centered_sym", device="cpu")
+    img_flip = torch.flip(img_sym, dims=[-1])
+    tel_signs = torch.tensor(TELEMETRY_MIRROR_SIGNS, dtype=torch.float32)
+    act_signs = torch.tensor(ACTION_MIRROR_SIGNS, dtype=torch.float32)
+    depth_obs = torch.zeros((1, 32), dtype=torch.float32)
+    depth_obs[:, 13:19] = 0.85
+
+    tel_even_only = torch.zeros((1, 12), dtype=torch.float32)
+    tel_even_only[0, 1], tel_even_only[0, 2] = 1.0, 1.0  # slot0=0, slot2=+1 (even only -> 0 steer on symmetric frame)
+    mu_even = actor.forward_from_image(img_sym, tel_even_only, depth_bins=depth_obs)
+    assert abs(float(mu_even[0, 0].item())) < 1e-6
+
+    tel_pass_left = tel_even_only.clone()
+    tel_pass_left[0, 0] = -1.0  # odd-parity slot 0 = -pass_cmd
+    mu_pl = actor.forward_from_image(img_sym, tel_pass_left, depth_bins=depth_obs)
+    mu_pl_mir = actor.forward_from_image(img_flip, tel_pass_left * tel_signs, depth_bins=torch.flip(depth_obs, dims=[-1]))
+    assert abs(float(mu_pl[0, 0].item())) > 1e-3, "Odd-parity slot 0 must unlock direct steering authority"
+    assert float((mu_pl_mir - act_signs * mu_pl).abs().max().item()) < 1e-5
