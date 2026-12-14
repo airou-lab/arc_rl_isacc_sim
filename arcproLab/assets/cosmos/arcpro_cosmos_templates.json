@@ -1,0 +1,47 @@
+{
+  "env": [
+    "A 1:10 scale autonomous F1Tenth vehicle is driving on an outdoor university proving-ground circuit bordered by weathered concrete curbs, trimmed green grass verges, safety cones, and distant trees, strictly preserving the right-hand-drive lane geometry and exact vehicle kinematics.",
+    "A 1:10 scale autonomous F1Tenth vehicle is navigating an outdoor campus test track surrounded by brushed concrete sidewalks, low grass borders, metal guardrails, and distant brick academic buildings, strictly preserving the right-hand-drive lane geometry and exact vehicle kinematics.",
+    "A 1:10 scale autonomous F1Tenth vehicle is running on an indoor university robotics gymnasium track with dark perimeter walls, padded safety mats, folded bleachers, and calibration carts in the background, strictly preserving the right-hand-drive lane geometry and exact vehicle kinematics.",
+    "A 1:10 scale autonomous F1Tenth vehicle is operating inside an industrial warehouse autonomous testing bay lined with steel shelving racks, painted concrete pillars, yellow hazard bollards, and overhead roof trusses, strictly preserving the right-hand-drive lane geometry and exact vehicle kinematics.",
+    "A 1:10 scale autonomous F1Tenth vehicle is driving through an indoor robotics research arena surrounded by modular partition walls, workbenches, overhead motion-capture trusses, and safety barriers, strictly preserving the right-hand-drive lane geometry and exact vehicle kinematics.",
+    "A 1:10 scale autonomous F1Tenth vehicle is traversing a damp outdoor coastal test loop framed by rain-darkened concrete borders, patches of wet grass, low shrubs, and light background mist, strictly preserving the right-hand-drive lane geometry and exact vehicle kinematics.",
+    "A 1:10 scale autonomous F1Tenth vehicle is navigating a semi-covered outdoor testing pavilion with exposed concrete borders, grassy shoulders beyond the roofline, and steel support columns along the track perimeter, strictly preserving the right-hand-drive lane geometry and exact vehicle kinematics.",
+    "A 1:10 scale autonomous F1Tenth vehicle is driving on an open-air outdoor test track bordered by rough concrete curbs, short grass strips, low chain-link fencing, and distant urban buildings, strictly preserving the right-hand-drive lane geometry and exact vehicle kinematics."
+  ],
+  "surface": [
+    "The road surface is wet dark asphalt coated with a thin rain film that produces realistic specular glare, soft sky reflections, and glossy tire-track sheen along the right-hand-drive lane.",
+    "The road surface is rain-slicked charcoal asphalt with scattered damp puddles, bright specular glare near the horizon, and dark wet outdoor concrete and grass borders along the outer edge.",
+    "The road surface is dry weathered outdoor asphalt showing fine mineral aggregate, faint tar-sealed cracks, subtle rubber scuffing along corners, and rough concrete and grass borders outside the lane.",
+    "The track surface is indoor dark robotics carpet with dense short-pile charcoal fibers, faint matte wheel scuff marks, and subtle floor-tile seams beneath the right-hand-drive circuit.",
+    "The track surface is brushed light-gray outdoor concrete pavement with expansion joints, gritty granular texture, and weathered concrete curbs meeting trimmed grass borders along the track edge.",
+    "The track surface is freshly paved dark matte asphalt with crisp coarse aggregate, subtle micro-roughness catching grazing light, and clean outdoor concrete and grass borders.",
+    "The track surface is indoor warehouse sealed concrete with low-sheen epoxy coating, muted overhead reflections, light tire dust, and straight control joints crossing the driving lane.",
+    "The track surface is sun-bleached dusty outdoor asphalt with minor surface patches, light grit near the shoulders, and concrete curbs transitioning into uneven grass borders."
+  ],
+  "lane_markings": [
+    "Right-hand-drive lane geometry is strictly preserved with worn, faded white outer boundary paint, weathered double-yellow centerlines showing flaking and tire scuffs, and intact white intersection stop bars.",
+    "Right-hand-drive lane geometry is strictly preserved with high-contrast white outer lines, solid double-yellow center dividing lines, and crisp white stop bars painted cleanly across the asphalt surface.",
+    "Right-hand-drive lane geometry is strictly preserved using indoor white and double-yellow gaffer tape lane markings laid flat across dark robotics carpet with realistic matte tape texture and faint edge wear.",
+    "Right-hand-drive lane geometry is strictly preserved with faded, chalky white edge paint and sun-worn double-yellow centerlines displaying realistic outdoor abrasion and dust while keeping every lane boundary legible.",
+    "Right-hand-drive lane geometry is strictly preserved with slightly glossy retroreflective white boundary stripes, double-yellow center markings, and solid white stop bars catching subtle glare on the surface.",
+    "Right-hand-drive lane geometry is strictly preserved with scuffed white tape outer boundaries, double-yellow center tape stripes, and taped white stop bars firmly adhered to the indoor testing floor."
+  ],
+  "vehicle": [
+    "Captured from the low front-bumper camera of a 1:10 scale autonomous F1Tenth car, the chassis hardware and any nearby peer F1Tenth vehicles render realistic carbon-fiber plates, rubber slick tires, and matte polycarbonate bodies while strictly preserving vehicle kinematics and right-hand-drive trajectories.",
+    "Viewed from the front-bumper RealSense perspective of a 1:10 autonomous F1Tenth racecar, nearby multi-agent F1Tenth fleet vehicles display realistic scuffed orange, blue, and green shells, spoked wheels, and onboard compute decks with exact vehicle kinematics, steering angles, and inter-vehicle spacing preserved.",
+    "From the onboard front-bumper viewpoint of a 1:10 scale F1Tenth electric robot, all vehicle motion, cornering lean, wheel rotation, and relative peer trajectories remain physically identical with realistic brushed aluminum suspension mounts and matte plastic textures.",
+    "Shot from a low front-mounted camera on a 1:10 autonomous F1Tenth chassis, subtle hood edge reflections and any visible peer F1Tenth cars show realistic sensor cabling, rubber tire sidewalls, and status LEDs without altering vehicle kinematics, speed, or right-hand-drive alignment.",
+    "Seen through the wide-angle front-bumper camera of a 1:10 scale autonomous F1Tenth vehicle, the ego frame and surrounding F1Tenth cars maintain exact pose, heading, and right-hand-drive corridor discipline with photorealistic composite bodywork and realistic surface dust."
+  ],
+  "light": [
+    "Diffused overcast daylight fills the outdoor track, casting soft overcast shadows across the pavement and concrete and grass borders with muted highlights and natural cool-neutral color balance.",
+    "Low late-afternoon sunlight strikes the wet asphalt at an oblique angle, creating intense specular glare across the lane surface alongside elongated warm directional shadows.",
+    "Gymnasium and warehouse overhead high-bay sodium vapor lamps bathe the indoor track in warm amber-golden illumination with bright overhead specular hotspots and soft overlapping shadows.",
+    "Cool white overhead industrial fluorescent tube banks illuminate the indoor gym and warehouse track evenly, producing crisp cool-tinted reflections, subtle color cast, and clean under-chassis shadows.",
+    "Partly cloudy midday daylight alternates between bright sunlit track segments and broad moving overcast shadows sweeping across the asphalt, lane markings, and grass borders.",
+    "Mixed indoor warehouse lighting combines cool overhead fluorescent and LED fixtures with angled natural daylight entering through high side windows, creating realistic contrast gradients along the driving corridor.",
+    "Crisp morning sunlight casts sharp angled shadows from nearby curbs and structures while grazing across worn white and double-yellow lane paint with subtle specular sheen.",
+    "Dusk overcast ambient light paired with warm perimeter sodium floodlights casts soft low-contrast shadows across the damp track with bright specular reflections on wet asphalt."
+  ]
+}

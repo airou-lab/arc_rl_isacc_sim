@@ -8,7 +8,6 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 import math
-import os
 import sys
 from typing import Any
 
@@ -20,7 +19,7 @@ from isaaclab.sensors import ContactSensor, ContactSensorCfg, TiledCamera, Tiled
 import torch
 
 try:
-    from arcproLab.arcpro_marl_env_cfg import AGENT_CHASSIS_COLORS, ARCProMARLEnvCfg, USD_DIR
+    from arcproLab.arcpro_marl_env_cfg import AGENT_CHASSIS_COLORS, ARCProMARLEnvCfg, build_marl_camera_data_types, build_marl_track_spawns
     from arcproLab.mdp.curriculum_config import get_lookahead_distance
     from arcproLab.mdp.go_signal_manager import GoSignalManager
     from arcproLab.mdp.intersection_adapter import IntersectionAdapter
@@ -31,7 +30,7 @@ try:
     from arcproLab.mdp.track_manager import TrackManager
     from arcproLab.mdp.track_topology import TELEMETRY_DIM, in_four_way_junction, in_stop_bar, in_stop_bar_approach
 except ImportError:
-    from arcpro_marl_env_cfg import AGENT_CHASSIS_COLORS, ARCProMARLEnvCfg, USD_DIR
+    from arcpro_marl_env_cfg import AGENT_CHASSIS_COLORS, ARCProMARLEnvCfg, build_marl_camera_data_types, build_marl_track_spawns
     from mdp.curriculum_config import get_lookahead_distance
     from mdp.go_signal_manager import GoSignalManager
     from mdp.intersection_adapter import IntersectionAdapter
@@ -127,7 +126,7 @@ class ARCProDirectMARLEnv(DirectMARLEnv):
             ("/World/light", sim_utils.DistantLightCfg(intensity=1500.0, color=(1.0, 1.0, 1.0)), {}),
             ("/World/domeLight", sim_utils.DomeLightCfg(intensity=600.0, color=(0.98, 0.96, 0.94)), {}),
             ("/World/defaultGroundPlane", sim_utils.GroundPlaneCfg(size=(800.0, 800.0)), {"translation": (0.0, 0.0, -0.50)}),
-            (f"{self.scene.env_regex_ns}/Track", sim_utils.UsdFileCfg(usd_path=os.path.join(USD_DIR, "track_1x_wrapper.usda"), scale=(1.0, 1.0, 1.0)), {"translation": (0.0, 0.0, 0.0)}),
+            *build_marl_track_spawns(self.cfg, self.scene.env_regex_ns),
         ):
             cfg_obj.func(path, cfg_obj, **kw)
         if not self.scene.stage.GetPrimAtPath("/World/Looks").IsValid():
@@ -147,7 +146,7 @@ class ARCProDirectMARLEnv(DirectMARLEnv):
             self.scene.sensors[f"contact_forces_{i}"] = ContactSensor(ContactSensorCfg(prim_path=chassis, update_period=0.0, history_length=3, debug_vis=False))
             self.scene.sensors[f"ground_contact_{i}"] = ContactSensor(ContactSensorCfg(prim_path=chassis, filter_prim_paths_expr=["/World/defaultGroundPlane"], update_period=0.0, history_length=3, debug_vis=False))
             if self.cfg.enable_cameras:
-                d_types = ["rgb", "distance_to_image_plane"] if self.cfg.enable_depth else ["rgb"]
+                d_types = build_marl_camera_data_types(self.cfg)
                 self.scene.sensors[f"tiled_camera_{i}"] = TiledCamera(TiledCameraCfg(
                     prim_path=f"{chassis}/CameraSensor", update_period=0.0, width=224, height=224, data_types=d_types, depth_clipping_behavior="max",
                     spawn=sim_utils.PinholeCameraCfg(horizontal_aperture=6.06, focal_length=1.93, clipping_range=(0.05, 10.0)),
@@ -371,6 +370,9 @@ class ARCProDirectMARLEnv(DirectMARLEnv):
         if ids.numel() == 0:
             return
         super()._reset_idx(ids)
+        if self.cfg.enable_light_dr:
+            from mdp.visual_dr import apply_stage_light_dr
+            apply_stage_light_dr(self.scene.stage)
         spawns = sample_conflict_free_marl_spawns(graph=self.graph, num_envs=int(ids.numel()), num_agents=int(self.cfg.num_agents), stage=int(self.cfg.marl_stage), device=self.device)
         self._write_fleet_poses_and_reset_state(ids, spawns["pos_local"], spawns["quat_wxyz"], spawns["edge_ids"], spawns["route_ids"], spawns["mission_tokens"], spawns["is_stalled_lead"])
 

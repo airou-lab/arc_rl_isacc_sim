@@ -67,6 +67,8 @@ except (ModuleNotFoundError, ImportError):
         DomeLightCfg = _StubCfg
         GroundPlaneCfg = _StubCfg
         PreviewSurfaceCfg = _StubCfg
+        CollisionPropertiesCfg = _StubCfg
+        RigidBodyPropertiesCfg = _StubCfg
 
     sim_utils = _SimUtilsStub()  # type: ignore[assignment]
     ArticulationCfg = _StubCfg  # type: ignore[misc,assignment]
@@ -131,6 +133,20 @@ def _env_bool(name: str, default: bool) -> bool:
     return default
 
 
+def _env_str(name: str, default: str) -> str:
+    raw = os.environ.get(name, "").strip()
+    return raw if raw else default
+
+
+def resolve_track_usd_path(track_backend: str = "usd", track_visual_usd: str = "") -> str:
+    """Resolve collision-only vs combined track USD wrapper path."""
+    backend = (track_backend or "usd").strip().lower()
+    visual_usd = (track_visual_usd or "").strip()
+    if backend == "nurec" or bool(visual_usd):
+        return os.path.join(USD_DIR, "track_collision_only_1x.usda")
+    return os.path.join(USD_DIR, "track_1x_wrapper.usda")
+
+
 def _default_sim_cfg() -> SimulationCfg:
     return SimulationCfg(
         dt=1.0 / 500.0,
@@ -189,6 +205,10 @@ class ARCProMARLEnvCfg(DirectMARLEnvCfg):
     marl_stage: int = field(default_factory=lambda: _env_int("ARCPRO_MARL_STAGE", 1))
     enable_cameras: bool = True
     enable_depth: bool = field(default_factory=lambda: _env_bool("ARCPRO_ENABLE_DEPTH", True))
+    track_backend: str = field(default_factory=lambda: _env_str("ARCPRO_TRACK_BACKEND", "usd"))
+    track_visual_usd: str = field(default_factory=lambda: _env_str("ARCPRO_TRACK_VISUAL_USD", ""))
+    enable_light_dr: bool = field(default_factory=lambda: _env_bool("ARCPRO_ENABLE_LIGHT_DR", False))
+    extra_camera_data_types: tuple[str, ...] = ()
     use_server: bool = True
     unarbitrated_prob: float = field(default_factory=lambda: _env_float("ARCPRO_UNARBITRATED_PROB", 0.0))
     enable_go_signal_gate: bool = True
@@ -204,6 +224,12 @@ class ARCProMARLEnvCfg(DirectMARLEnvCfg):
         self.marl_stage = max(1, int(self.marl_stage))
         self.enable_cameras = bool(self.enable_cameras)
         self.enable_depth = bool(self.enable_depth)
+        self.track_backend = (self.track_backend or "usd").strip().lower()
+        self.track_visual_usd = (self.track_visual_usd or "").strip()
+        self.enable_light_dr = bool(self.enable_light_dr)
+        self.extra_camera_data_types = tuple(
+            str(d).strip() for d in (self.extra_camera_data_types or ()) if str(d).strip()
+        )
         self.use_server = bool(self.use_server)
         self.unarbitrated_prob = max(0.0, min(1.0, float(self.unarbitrated_prob)))
         self.enable_go_signal_gate = bool(self.enable_go_signal_gate)
@@ -213,6 +239,46 @@ class ARCProMARLEnvCfg(DirectMARLEnvCfg):
         self.action_spaces = {agent: 2 for agent in self.possible_agents}
         self.state_space = MARL_CRITIC_DIM
         self.sim.render_interval = self.decimation
+
+
+def build_marl_track_spawns(
+    cfg: ARCProMARLEnvCfg, env_regex_ns: str = "/World/envs/env_.*"
+) -> list[tuple[str, Any, dict[str, Any]]]:
+    """Return `(prim_path, UsdFileCfg, spawn_kwargs)` tuples for Track (+ optional VisualTrack)."""
+    track_usd = resolve_track_usd_path(cfg.track_backend, cfg.track_visual_usd)
+    spawns: list[tuple[str, Any, dict[str, Any]]] = [
+        (
+            f"{env_regex_ns}/Track",
+            sim_utils.UsdFileCfg(usd_path=track_usd, scale=(1.0, 1.0, 1.0)),
+            {"translation": (0.0, 0.0, 0.0)},
+        )
+    ]
+    visual_usd = (cfg.track_visual_usd or "").strip()
+    if visual_usd:
+        usd_kwargs: dict[str, Any] = {"usd_path": visual_usd}
+        col_cfg_cls = getattr(sim_utils, "CollisionPropertiesCfg", None)
+        if col_cfg_cls is not None:
+            usd_kwargs["collision_props"] = col_cfg_cls(collision_enabled=False)
+        rig_cfg_cls = getattr(sim_utils, "RigidBodyPropertiesCfg", None)
+        if rig_cfg_cls is not None:
+            usd_kwargs["rigid_props"] = rig_cfg_cls(rigid_body_enabled=False)
+        spawns.append(
+            (
+                f"{env_regex_ns}/VisualTrack",
+                sim_utils.UsdFileCfg(**usd_kwargs),
+                {"translation": (0.0, 0.0, 0.0)},
+            )
+        )
+    return spawns
+
+
+def build_marl_camera_data_types(cfg: ARCProMARLEnvCfg) -> list[str]:
+    """Return deduplicated camera `data_types` list for MARL `tiled_camera_{i}`."""
+    d_types = ["rgb", "distance_to_image_plane"] if cfg.enable_depth else ["rgb"]
+    for dtype in getattr(cfg, "extra_camera_data_types", ()) or ():
+        if dtype and dtype not in d_types:
+            d_types.append(dtype)
+    return d_types
 
 
 sys.modules.setdefault("arcpro_marl_env_cfg", sys.modules[__name__])

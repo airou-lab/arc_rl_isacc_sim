@@ -14,6 +14,18 @@ sys.path.append(os.path.dirname(os.path.abspath(__file__)))
 ARCPRO_LAB_DIR = os.path.dirname(os.path.abspath(__file__))
 USD_DIR = os.path.join(ARCPRO_LAB_DIR, "..", "openStreetUSD")
 
+
+def resolve_track_usd_path(
+    track_backend: str = "usd", track_visual_usd: str = ""
+) -> str:
+    """Resolve collision-only vs combined track USD wrapper path."""
+    backend = (track_backend or "usd").strip().lower()
+    visual_usd = (track_visual_usd or "").strip()
+    if backend == "nurec" or bool(visual_usd):
+        return os.path.join(USD_DIR, "track_collision_only_1x.usda")
+    return os.path.join(USD_DIR, "track_1x_wrapper.usda")
+
+
 try:
     import isaaclab.sim as sim_utils
     from arcpro_robot_cfg import ARCPRO_ROBOT_CFG
@@ -38,12 +50,29 @@ try:
     from isaaclab.sim import SimulationCfg
     from isaaclab.utils import configclass
 except ModuleNotFoundError:
+    import copy
 
     class _StubCfg:
         def __init__(self, *args, **kwargs):
             self.args = args
+            for cls in reversed(type(self).__mro__):
+                if cls in (object, _StubCfg):
+                    continue
+                for attr_name, attr_val in cls.__dict__.items():
+                    if (
+                        attr_name.startswith("_")
+                        or callable(attr_val)
+                        or isinstance(attr_val, (staticmethod, classmethod, property))
+                    ):
+                        continue
+                    if isinstance(attr_val, (_StubCfg, list, dict)) or getattr(
+                        type(attr_val), "_is_stub_configclass", False
+                    ):
+                        setattr(self, attr_name, copy.deepcopy(attr_val))
             for k, v in kwargs.items():
                 setattr(self, k, v)
+            if hasattr(self, "__post_init__"):
+                self.__post_init__()
 
         def replace(self, **kwargs):
             new = _StubCfg(*getattr(self, "args", ()))
@@ -62,6 +91,7 @@ except ModuleNotFoundError:
         PinholeCameraCfg = _StubCfg
         PhysxCfg = _StubCfg
         RigidBodyPropertiesCfg = _StubCfg
+        CollisionPropertiesCfg = _StubCfg
 
     sim_utils = _SimUtilsStub()
     AssetBaseCfg = _StubCfg
@@ -81,6 +111,7 @@ except ModuleNotFoundError:
     ARCPRO_ROBOT_CFG = _StubCfg(spawn=_StubCfg(), init_state=_StubCfg())
 
     def configclass(cls):
+        cls._is_stub_configclass = True
         return cls
 
 
@@ -318,6 +349,10 @@ class ARCProEnvCfg(ManagerBasedRLEnvCfg):
     enable_cameras: bool = True
     enable_depth: bool = False
     traffic_stage: int = 0
+    track_backend: str = "usd"
+    track_visual_usd: str = ""
+    enable_light_dr: bool = False
+    extra_camera_data_types: tuple[str, ...] = ()
     scene: ARCProSceneCfg = ARCProSceneCfg(num_envs=32, env_spacing=60.0)
     observations: ObservationCfg = ObservationCfg()
     actions: ActionCfg = ActionCfg()
@@ -360,18 +395,77 @@ class ARCProEnvCfg(ManagerBasedRLEnvCfg):
         except ValueError:
             env_stage = 0
         self.traffic_stage = max(int(self.traffic_stage or 0), env_stage)
+
+        env_backend = os.environ.get("ARCPRO_TRACK_BACKEND", "").strip().lower()
+        cur_backend = (self.track_backend or "usd").strip().lower()
+        self.track_backend = (
+            env_backend if (cur_backend == "usd" and env_backend) else cur_backend
+        )
+        env_visual_usd = os.environ.get("ARCPRO_TRACK_VISUAL_USD", "").strip()
+        cur_visual_usd = (self.track_visual_usd or "").strip()
+        self.track_visual_usd = cur_visual_usd or env_visual_usd
+        self.enable_light_dr = bool(self.enable_light_dr) or (
+            os.environ.get("ARCPRO_ENABLE_LIGHT_DR", "0").strip().lower()
+            in ("1", "true", "yes", "on")
+        )
+        self.extra_camera_data_types = tuple(
+            str(d).strip() for d in (self.extra_camera_data_types or ()) if str(d).strip()
+        )
+
+        # Opt-in M005.5 Phase 01 track collision/visual split (zero diff in default usd mode)
+        if self.track_backend == "nurec" or bool(self.track_visual_usd):
+            self.scene.track.spawn.usd_path = resolve_track_usd_path(
+                self.track_backend, self.track_visual_usd
+            )
+            if self.track_visual_usd:
+                usd_kwargs = {"usd_path": self.track_visual_usd}
+                col_cfg_cls = getattr(sim_utils, "CollisionPropertiesCfg", None)
+                if col_cfg_cls is not None:
+                    usd_kwargs["collision_props"] = col_cfg_cls(collision_enabled=False)
+                rig_cfg_cls = getattr(sim_utils, "RigidBodyPropertiesCfg", None)
+                if rig_cfg_cls is not None:
+                    usd_kwargs["rigid_props"] = rig_cfg_cls(rigid_body_enabled=False)
+                self.scene.visual_track = AssetBaseCfg(
+                    prim_path="{ENV_REGEX_NS}/VisualTrack",
+                    spawn=sim_utils.UsdFileCfg(**usd_kwargs),
+                    init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, 0.0, 0.0)),
+                )
+
         self.viewer.camera_follow_prim_path = None
         # Enable cameras conditionally
         if not self.enable_cameras:
             self.scene.tiled_camera = None
             if hasattr(self.observations.policy, "tiled_camera"):
                 self.observations.policy.tiled_camera = None
-        elif self.enable_depth and self.scene.tiled_camera is not None:
-            # Share the existing 7x7 tiled render product (~28-60 MB VRAM delta, zero extra pass)
-            self.scene.tiled_camera.data_types = ["rgb", "distance_to_image_plane"]
-            self.scene.tiled_camera.depth_clipping_behavior = "max"
-            if getattr(self.scene.tiled_camera, "spawn", None) is not None:
-                self.scene.tiled_camera.spawn.clipping_range = (0.05, 10.0)
+        elif self.scene.tiled_camera is not None:
+            if self.enable_depth:
+                # Share the existing 7x7 tiled render product (~28-60 MB VRAM delta, zero extra pass)
+                self.scene.tiled_camera.data_types = ["rgb", "distance_to_image_plane"]
+                self.scene.tiled_camera.depth_clipping_behavior = "max"
+                if getattr(self.scene.tiled_camera, "spawn", None) is not None:
+                    self.scene.tiled_camera.spawn.clipping_range = (0.05, 10.0)
+            if self.extra_camera_data_types:
+                cur_types = list(getattr(self.scene.tiled_camera, "data_types", ["rgb"]))
+                for dtype in self.extra_camera_data_types:
+                    if dtype not in cur_types:
+                        cur_types.append(dtype)
+                self.scene.tiled_camera.data_types = cur_types
+                if "distance_to_image_plane" in cur_types:
+                    self.scene.tiled_camera.depth_clipping_behavior = "max"
+                    if getattr(self.scene.tiled_camera, "spawn", None) is not None:
+                        self.scene.tiled_camera.spawn.clipping_range = (0.05, 10.0)
+
+        # Opt-in M005.5 Phase 02 lighting DR (lazy import only when enabled)
+        if self.enable_light_dr:
+            try:
+                from mdp.visual_dr import randomize_lighting_event
+            except ImportError:
+                from arcproLab.mdp.visual_dr import randomize_lighting_event
+
+            self.events.randomize_lighting = EventTermCfg(
+                func=randomize_lighting_event,
+                mode="reset",
+            )
 
         # Opt-in M007 Phase 02 kinematic opponent slots (zero scene overhead when traffic_stage=0)
         if self.traffic_stage > 0:

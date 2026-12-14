@@ -52,6 +52,14 @@ except ImportError:
     from arcproLab.mdp.depth_corridor import DepthCorridorSlicer
 
 try:
+    from mdp.visual_dr import apply_exposure_glare_shadow_dr, is_light_dr_enabled
+except ImportError:
+    from arcproLab.mdp.visual_dr import (
+        apply_exposure_glare_shadow_dr,
+        is_light_dr_enabled,
+    )
+
+try:
     from agents.skrl_models import (
         BT601_YUV_MATRIX,
         IMAGENET_MEAN,
@@ -166,7 +174,10 @@ class SKRLFlattenWrapper(Wrapper):
         mean_lum = img.mean(dim=(-3, -2, -1), keepdim=True)
         img = (img - mean_lum) * contrast + mean_lum + brightness
         img = img + torch.randn_like(img) * 0.02
-        return torch.clamp(img, 0.0, 1.0)
+        img = torch.clamp(img, 0.0, 1.0)
+        if is_light_dr_enabled():
+            img = apply_exposure_glare_shadow_dr(img, enabled=True)
+        return img
 
     def _preprocess_and_encode(self, cam_tensor: torch.Tensor) -> torch.Tensor:
         if cam_tensor.dtype == torch.uint8:
