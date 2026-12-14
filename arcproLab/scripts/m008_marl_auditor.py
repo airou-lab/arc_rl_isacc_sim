@@ -93,6 +93,7 @@ def build_arg_parser(include_app_launcher: bool = True) -> argparse.ArgumentPars
     for flag in ("--pass1_steps", "--pass2_steps", "--pass3_steps"):
         parser.add_argument(flag, type=int, default=1500)
     parser.add_argument("--stage", type=int, choices=[2, 3], default=3)
+    parser.add_argument("--headed", action="store_true", default=False, help="Run Isaac Sim GUI viewport instead of headless.")
     parser.add_argument("--output", type=str, default=os.path.join(WORKSPACE_ROOT, "logs", "m008_marl_audit.json"))
     if include_app_launcher:
         try:
@@ -189,6 +190,16 @@ def _assign_four_way_env(graph: Any, edge_t: torch.Tensor, tok_t: torch.Tensor, 
         edge_t[e, i], tok_t[e, i], s_t[e, i] = arm, (-1.0, 0.0, 1.0)[(e + i) % 3], max(0.8, _edge_end_m(graph, arm) - back_m[i])
 
 
+def _update_gui_camera(raw_env: Any) -> None:
+    if getattr(raw_env, "render_mode", None) != "human":
+        return
+    try:
+        pos = raw_env.scene["robot_1"].data.root_pos_w[0].detach().cpu().tolist()
+        raw_env.sim.set_camera_view(eye=[pos[0], pos[1] - 2.6, pos[2] + 4.4], target=[pos[0], pos[1], pos[2] + 0.2])
+    except Exception:
+        pass
+
+
 def _rollout_pass(
     env: Any, raw_env: Any, agent: Any, obs: torch.Tensor, steps: int,
     on_agent_step: Callable[[int, int, int, Dict[str, List[List[Any]]]], bool],
@@ -196,9 +207,11 @@ def _rollout_pass(
     E, N = raw_env.num_envs, len(raw_env.possible_agents)
     obb, crashed, gridlock = [[False] * N for _ in range(E)], [[False] * N for _ in range(E)], [[False] * N for _ in range(E)]
     red_stall, green_stall, done_agent, env_frozen = [[0] * N for _ in range(E)], [[0] * N for _ in range(E)], [[False] * N for _ in range(E)], [False] * E
+    _update_gui_camera(raw_env)
     with torch.no_grad():
         for step in range(steps):
             obs, _, term, trunc, _ = env.step(select_deterministic_actions(agent, obs, step, steps))
+            _update_gui_camera(raw_env)
             st, term_en, trunc_en = _read_fleet_state(raw_env, E, N), term.view(E, N).detach().cpu().tolist(), trunc.view(E, N).detach().cpu().tolist()
             for e in range(E):
                 if env_frozen[e]:
@@ -373,7 +386,7 @@ def _audit_checkpoint(env: Any, raw_env: Any, agent: Any, graph: Any, ckpt_path:
 
 def main(argv: Sequence[str] | None = None) -> int:
     args_cli = build_arg_parser().parse_args(argv)
-    args_cli.headless, args_cli.enable_cameras = True, True
+    args_cli.headless, args_cli.enable_cameras = (not bool(args_cli.headed)), True
     from isaaclab.app import AppLauncher
     simulation_app, env = AppLauncher(args_cli).app, None
     try:
@@ -391,7 +404,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         env_cfg = ARCProMARLEnvCfg()
         env_cfg.scene.num_envs, env_cfg.num_agents, env_cfg.marl_stage, env_cfg.enable_cameras, env_cfg.enable_depth, env_cfg.use_server, env_cfg.unarbitrated_prob, env_cfg.enable_go_signal_gate = 16, 3, 2, True, True, True, 0.0, False
         env_cfg.__post_init__()
-        raw_env = ARCProDirectMARLEnv(cfg=env_cfg)
+        raw_env = ARCProDirectMARLEnv(cfg=env_cfg, render_mode="human" if args_cli.headed else None)
         env = SKRLMARLFlattenWrapper(raw_env, training=False, augment=False, equivariant=True, enable_depth=True)
         models = {"policy": ARCProActor(env.observation_space, env.action_space, "cuda:0", equivariant=True), "value": ARCProCritic(env.state_space, env.action_space, "cuda:0")}
         agent_cfg = PPO_DEFAULT_CONFIG.copy()
