@@ -78,6 +78,7 @@ PPO_DEFAULT_CONFIG = {
     "entropy_loss_scale": 0.005,
     "value_loss_scale": 0.5,
     "mirror_symmetry_weight": 0.5,
+    "kl_anchor_coef": 0.0,
     "kl_threshold": 0.016,
     "rewards_shaper": None,
     "time_limit_bootstrap": True,
@@ -137,6 +138,30 @@ def mirror_observation_batch(
     return states.clone()
 
 
+def compute_gaussian_kl_anchor_loss(
+    mu: torch.Tensor,
+    log_std: torch.Tensor,
+    ref_mu: torch.Tensor,
+    ref_log_std: torch.Tensor,
+    min_log_std: float = -5.0,
+    max_log_std: float = 2.0,
+) -> torch.Tensor:
+    """Compute analytic closed-form diagonal Gaussian KL divergence D_KL(N(mu, std^2) || N(ref_mu, ref_std^2))."""
+    ls = torch.clamp(
+        log_std.to(device=mu.device, dtype=mu.dtype), min_log_std, max_log_std
+    )
+    ref_ls = torch.clamp(
+        ref_log_std.detach().to(device=mu.device, dtype=mu.dtype),
+        min_log_std,
+        max_log_std,
+    )
+    ref_m = ref_mu.detach().to(device=mu.device, dtype=mu.dtype)
+    var = torch.exp(2.0 * ls)
+    ref_var = torch.exp(2.0 * ref_ls)
+    kl_per_dim = (ref_ls - ls) + (var + (mu - ref_m).pow(2)) / (2.0 * ref_var) - 0.5
+    return kl_per_dim.sum(dim=-1).mean()
+
+
 class TelemetryPPO(PPO):
     def __init__(
         self,
@@ -160,6 +185,8 @@ class TelemetryPPO(PPO):
             )
 
         self.mirror_symmetry_weight = float(raw_cfg.pop("mirror_symmetry_weight", 0.5))
+        self.kl_anchor_coef = float(raw_cfg.pop("kl_anchor_coef", 0.0))
+        self.kl_anchor_policy: nn.Module | None = None
         base_lr = raw_cfg.get("learning_rate", 3e-4)
         if isinstance(base_lr, (tuple, list)):
             default_pol_lr, default_val_lr = float(base_lr[0]), float(base_lr[-1])
@@ -295,6 +322,21 @@ class TelemetryPPO(PPO):
         self._spatial_parity = torch.tensor(
             [-1.0, 1.0] * 32, dtype=torch.float32, device=self.device
         )
+
+    def set_kl_anchor_policy(
+        self, anchor_policy: nn.Module | None, coef: float | None = None
+    ) -> None:
+        """Attach or clear a frozen reference policy for KL-anchored RL fine-tuning."""
+        if coef is not None:
+            self.kl_anchor_coef = float(coef)
+        if anchor_policy is None:
+            self.kl_anchor_policy = None
+            return
+        anchor_policy = anchor_policy.to(self.device)
+        anchor_policy.eval()
+        for p in anchor_policy.parameters():
+            p.requires_grad_(False)
+        self.kl_anchor_policy = anchor_policy
 
     def set_mode(self, mode: str) -> None:
         is_train = mode == "train"
@@ -559,6 +601,7 @@ class TelemetryPPO(PPO):
         cumulative_entropy_loss = 0.0
         cumulative_value_loss = 0.0
         cumulative_sym_loss = 0.0
+        cumulative_kl_anchor_loss = 0.0
         cumulative_pol_grad_norm = 0.0
         cumulative_val_grad_norm = 0.0
         total_batches_executed = 0
@@ -658,6 +701,24 @@ class TelemetryPPO(PPO):
                 else:
                     sym_loss = torch.tensor(0.0, device=self.device)
 
+                # Compute KL anchor regularization loss against frozen reference policy
+                if self.kl_anchor_coef > 0.0 and self.kl_anchor_policy is not None:
+                    mu_cur = out_orig.get("mean_actions", None)
+                    ls_cur = out_orig.get("log_std", None)
+                    if mu_cur is None or ls_cur is None:
+                        mu_cur, ls_cur, _ = self.policy.compute(
+                            {"states": sampled_states}, role="policy"
+                        )
+                    with torch.no_grad():
+                        ref_mu, ref_ls, _ = self.kl_anchor_policy.compute(
+                            {"states": sampled_states}, role="policy"
+                        )
+                    kl_anchor_loss = self.kl_anchor_coef * compute_gaussian_kl_anchor_loss(
+                        mu_cur, ls_cur, ref_mu, ref_ls
+                    )
+                else:
+                    kl_anchor_loss = None
+
                 # Compute Critic value loss (with value clipping in normalized return space)
                 critic_in = (
                     sampled_critic_states
@@ -679,7 +740,10 @@ class TelemetryPPO(PPO):
 
                 # Decoupled Optimization Step 1: Policy (Actor)
                 self.policy_optimizer.zero_grad(set_to_none=True)
-                (policy_loss + entropy_loss + sym_loss).backward()
+                actor_loss = policy_loss + entropy_loss + sym_loss
+                if kl_anchor_loss is not None:
+                    actor_loss = actor_loss + kl_anchor_loss
+                actor_loss.backward()
                 if config.torch.is_distributed:
                     self.policy.reduce_parameters()
                 pol_grad_norm = float(
@@ -710,6 +774,8 @@ class TelemetryPPO(PPO):
                 cumulative_policy_loss += float(policy_loss.detach().item())
                 cumulative_value_loss += float(value_loss.detach().item())
                 cumulative_sym_loss += float(sym_loss.detach().item())
+                if kl_anchor_loss is not None:
+                    cumulative_kl_anchor_loss += float(kl_anchor_loss.detach().item())
                 cumulative_pol_grad_norm += pol_grad_norm
                 cumulative_val_grad_norm += val_grad_norm
                 if self._entropy_loss_scale:
@@ -758,6 +824,8 @@ class TelemetryPPO(PPO):
         self.track_data("Loss / Policy loss", cumulative_policy_loss / divisor)
         self.track_data("Loss / Value loss", cumulative_value_loss / divisor)
         self.track_data("Loss / Mirror symmetry", cumulative_sym_loss / divisor)
+        if self.kl_anchor_coef > 0.0 and self.kl_anchor_policy is not None:
+            self.track_data("Loss / KL anchor", cumulative_kl_anchor_loss / divisor)
         self.track_data(
             "Policy / Grad Norm (Actor)", cumulative_pol_grad_norm / divisor
         )

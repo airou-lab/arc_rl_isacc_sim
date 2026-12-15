@@ -351,6 +351,7 @@ class ARCProEnvCfg(ManagerBasedRLEnvCfg):
     traffic_stage: int = 0
     track_backend: str = "usd"
     track_visual_usd: str = ""
+    track_nurec_align_json: str = ""
     enable_light_dr: bool = False
     extra_camera_data_types: tuple[str, ...] = ()
     scene: ARCProSceneCfg = ARCProSceneCfg(num_envs=32, env_spacing=60.0)
@@ -404,6 +405,10 @@ class ARCProEnvCfg(ManagerBasedRLEnvCfg):
         env_visual_usd = os.environ.get("ARCPRO_TRACK_VISUAL_USD", "").strip()
         cur_visual_usd = (self.track_visual_usd or "").strip()
         self.track_visual_usd = cur_visual_usd or env_visual_usd
+        self.track_nurec_align_json = (
+            (self.track_nurec_align_json or "").strip()
+            or os.environ.get("ARCPRO_NUREC_ALIGN_JSON", "").strip()
+        )
         self.enable_light_dr = bool(self.enable_light_dr) or (
             os.environ.get("ARCPRO_ENABLE_LIGHT_DR", "0").strip().lower()
             in ("1", "true", "yes", "on")
@@ -425,10 +430,25 @@ class ARCProEnvCfg(ManagerBasedRLEnvCfg):
                 rig_cfg_cls = getattr(sim_utils, "RigidBodyPropertiesCfg", None)
                 if rig_cfg_cls is not None:
                     usd_kwargs["rigid_props"] = rig_cfg_cls(rigid_body_enabled=False)
+                init_state = AssetBaseCfg.InitialStateCfg(pos=(0.0, 0.0, 0.0))
+                if self.track_nurec_align_json:
+                    try:
+                        from mdp.nurec_utils import resolve_alignment_from_path
+                    except ImportError:
+                        from arcproLab.mdp.nurec_utils import (
+                            resolve_alignment_from_path,
+                        )
+
+                    align = resolve_alignment_from_path(self.track_nurec_align_json)
+                    if align is not None:
+                        usd_kwargs["scale"] = align.scale
+                        init_state = AssetBaseCfg.InitialStateCfg(
+                            pos=align.pos, rot=align.rot_wxyz
+                        )
                 self.scene.visual_track = AssetBaseCfg(
                     prim_path="{ENV_REGEX_NS}/VisualTrack",
                     spawn=sim_utils.UsdFileCfg(**usd_kwargs),
-                    init_state=AssetBaseCfg.InitialStateCfg(pos=(0.0, 0.0, 0.0)),
+                    init_state=init_state,
                 )
 
         self.viewer.camera_follow_prim_path = None

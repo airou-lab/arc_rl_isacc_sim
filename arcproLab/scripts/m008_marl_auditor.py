@@ -404,6 +404,9 @@ def main(argv: Sequence[str] | None = None) -> int:
         env_cfg = ARCProMARLEnvCfg()
         env_cfg.scene.num_envs, env_cfg.num_agents, env_cfg.marl_stage, env_cfg.enable_cameras, env_cfg.enable_depth, env_cfg.use_server, env_cfg.unarbitrated_prob, env_cfg.enable_go_signal_gate = 16, 3, 2, True, True, True, 0.0, False
         env_cfg.__post_init__()
+        if env_cfg.track_backend == "nurec" or bool(env_cfg.track_visual_usd):
+            from mdp.nurec_utils import configure_rtx_nurec_settings
+            configure_rtx_nurec_settings()
         raw_env = ARCProDirectMARLEnv(cfg=env_cfg, render_mode="human" if args_cli.headed else None)
         env = SKRLMARLFlattenWrapper(raw_env, training=False, augment=False, equivariant=True, enable_depth=True)
         models = {"policy": ARCProActor(env.observation_space, env.action_space, "cuda:0", equivariant=True), "value": ARCProCritic(env.state_space, env.action_space, "cuda:0")}

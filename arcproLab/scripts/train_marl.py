@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import argparse
+import copy
 import os
 import re
 import subprocess
@@ -23,6 +24,15 @@ def _ensure_paths() -> None:
     for path in (ROOT_DIR, ARCPRO_LAB_DIR):
         if path not in sys.path:
             sys.path.insert(0, path)
+
+
+def _load_nurec_utils() -> Any:
+    _ensure_paths()
+    try:
+        from mdp import nurec_utils
+    except ImportError:
+        from arcproLab.mdp import nurec_utils
+    return nurec_utils
 
 
 def resolve_marl_cli_args(args: argparse.Namespace) -> argparse.Namespace:
@@ -68,6 +78,9 @@ def build_arg_parser(include_app_launcher: bool = True) -> argparse.ArgumentPars
     parser.add_argument("--reset_pass_weights", "--reset-pass-weights", dest="reset_pass_weights", action="store_true", default=False)
     parser.add_argument("--vision_mode", "--vision-mode", dest="vision_mode", type=str, default="rgb", choices=["rgb", "yuv"])
     parser.add_argument("--log_suffix", "--log-suffix", dest="log_suffix", type=str, default="m008_marl", help="Branch log folder suffix.")
+    parser.add_argument("--kl_anchor_ckpt", "--kl-anchor-ckpt", dest="kl_anchor_ckpt", type=str, default="", help="Frozen KL anchor policy ckpt for 3DGS fine-tuning.")
+    parser.add_argument("--kl_coef", "--kl-coef", dest="kl_coef", type=float, default=0.0, help="KL anchor regularization coefficient (0.0 disables).")
+    _load_nurec_utils().add_nurec_cli_args(parser)
     if include_app_launcher:
         try:
             from isaaclab.app import AppLauncher
@@ -164,6 +177,30 @@ def _apply_checkpoint_and_resets(agent: Any, args_cli: argparse.Namespace, lr: f
                 _zero_optimizer_param_moments(agent, v_lin.weight, slice(2, 3))
 
 
+def _setup_kl_anchor_policy(agent: Any, args_cli: argparse.Namespace, device: str) -> str | None:
+    coef = float(getattr(args_cli, "kl_coef", 0.0))
+    if coef <= 0.0:
+        return None
+    import torch
+
+    anchor_path = str(
+        getattr(args_cli, "kl_anchor_ckpt", "")
+        or getattr(args_cli, "warm_start_policy", "")
+        or getattr(args_cli, "resume", "")
+        or ""
+    ).strip()
+    anchor_policy = copy.deepcopy(agent.policy).to(device)
+    loaded_file = bool(anchor_path and os.path.isfile(anchor_path))
+    if loaded_file:
+        ckpt = torch.load(anchor_path, map_location=device, weights_only=False)
+        models_sub = ckpt.get("models") if isinstance(ckpt, dict) and isinstance(ckpt.get("models"), dict) else {}
+        policy_sd = ckpt.get("policy", models_sub.get("policy", ckpt)) if isinstance(ckpt, dict) else ckpt
+        anchor_policy.load_state_dict(policy_sd, strict=False)
+    agent.set_kl_anchor_policy(anchor_policy, coef=coef)
+    print(f"[MARLTrain] KL anchor enabled (coef={coef:.4g}, source={anchor_path if loaded_file else 'policy_copy'}).", flush=True)
+    return anchor_path or "policy_copy"
+
+
 def _export_marl_env_vars(args_cli: argparse.Namespace) -> None:
     os.environ["ARCPRO_THREE_LOOP_GRAPH"] = "1"
     os.environ["ARCPRO_RANDOMIZE_TURN_TOKENS"] = "1"
@@ -180,11 +217,15 @@ def main(argv: Sequence[str] | None = None) -> int:
     _ensure_paths()
     args_cli = build_arg_parser().parse_args(argv)
     _export_marl_env_vars(args_cli)
+    nurec_utils = _load_nurec_utils()
+    nurec_active = nurec_utils.apply_nurec_cli_env(args_cli, ROOT_DIR)
 
     from isaaclab.app import AppLauncher
 
     app_launcher = AppLauncher(args_cli)
     simulation_app = app_launcher.app
+    if nurec_active:
+        nurec_utils.configure_rtx_nurec_settings()
     warnings.filterwarnings("ignore", category=DeprecationWarning)
 
     try:
@@ -229,7 +270,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             "rollouts": 64, "mini_batches": 16, "learning_rate": 3e-4, "random_timesteps": 0, "learning_starts": 0,
             "state_preprocessor": None, "value_preprocessor": RunningStandardScaler,
             "value_preprocessor_kwargs": {"size": 1, "device": device}, "clip_predicted_values": True,
-            "value_clip": 0.2, "value_loss_scale": 0.5, "mirror_symmetry_weight": 0.5, "kl_threshold": 0.016,
+            "value_clip": 0.2, "value_loss_scale": 0.5, "mirror_symmetry_weight": 0.5,
+            "kl_anchor_coef": float(args_cli.kl_coef), "kl_threshold": 0.016,
             "entropy_loss_scale": 0.005, "time_limit_bootstrap": True, "learning_rate_scheduler": None,
         })
         cfg_ppo["experiment"]["directory"] = build_marl_log_dir(args_cli.log_suffix)
@@ -250,6 +292,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             initial_step=initial_step, num_envs=env.num_envs,
         )
         _apply_checkpoint_and_resets(agent, args_cli, cfg_ppo["learning_rate"], device)
+        _setup_kl_anchor_policy(agent, args_cli, device)
         print(
             f"[MARLTrain] stage={args_cli.marl_stage}, E={args_cli.num_envs}, N={args_cli.num_agents} "
             f"(B={env.num_envs}), unarb={args_cli.unarbitrated_prob:.2f}, dir={cfg_ppo['experiment']['directory']}",

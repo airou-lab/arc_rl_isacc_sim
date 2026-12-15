@@ -20,6 +20,15 @@ def _ensure_paths() -> None:
             sys.path.insert(0, path)
 
 
+def _import_nurec() -> tuple[Any, Any, Any]:
+    _ensure_paths()
+    try:
+        from mdp.nurec_utils import add_nurec_cli_args, apply_nurec_cli_env, configure_rtx_nurec_settings
+    except ImportError:
+        from arcproLab.mdp.nurec_utils import add_nurec_cli_args, apply_nurec_cli_env, configure_rtx_nurec_settings
+    return add_nurec_cli_args, apply_nurec_cli_env, configure_rtx_nurec_settings
+
+
 def build_arg_parser(include_app_launcher: bool = True) -> argparse.ArgumentParser:
     """Build pure-CPU CLI parser for M008 MARL playback (no Isaac Sim required)."""
     parser = argparse.ArgumentParser(description="Play shared-policy M008 MARL checkpoint.")
@@ -34,10 +43,11 @@ def build_arg_parser(include_app_launcher: bool = True) -> argparse.ArgumentPars
     parser.add_argument("--max_steps", "--max-steps", dest="max_steps", type=int, default=None, help="Optional step limit.")
     parser.add_argument("--vision_mode", "--vision-mode", dest="vision_mode", type=str, default="rgb", choices=["rgb", "yuv"])
     parser.add_argument("--enable_depth", "--enable-depth", dest="enable_depth", action=argparse.BooleanOptionalAction, default=True)
+    add_nurec_cli_args = _import_nurec()[0]
+    add_nurec_cli_args(parser)
     if include_app_launcher:
         try:
             from isaaclab.app import AppLauncher
-
             AppLauncher.add_app_launcher_args(parser)
         except ImportError:
             parser.add_argument("--headless", action="store_true", default=False)
@@ -49,20 +59,14 @@ def build_arg_parser(include_app_launcher: bool = True) -> argparse.ArgumentPars
 def _resolve_checkpoint(checkpoint_arg: str | None) -> str | None:
     search_dirs = [os.path.join(ROOT_DIR, "logs"), os.path.join(ROOT_DIR, "archive", "landmark_checkpoints")]
     if checkpoint_arg is None or checkpoint_arg.strip().lower() in ("latest", "default"):
-        cands = [
-            os.path.join(r, f) for sd in search_dirs if os.path.isdir(sd)
-            for r, _, fs in os.walk(sd) if "corrupted" not in r for f in fs if f.endswith(".pt")
-        ]
+        cands = [os.path.join(r, f) for sd in search_dirs if os.path.isdir(sd) for r, _, fs in os.walk(sd) if "corrupted" not in r for f in fs if f.endswith(".pt")]
         pool = [p for p in cands if "m008_marl" in p] or cands
         return max(pool, key=os.path.getmtime) if pool else None
     if os.path.exists(checkpoint_arg):
         return checkpoint_arg
     q, tgt = checkpoint_arg.strip(), os.path.basename(checkpoint_arg.strip())
     cq = q.replace(".pt", "")
-    matches = [
-        os.path.join(r, f) for sd in search_dirs if os.path.isdir(sd)
-        for r, _, fs in os.walk(sd) for f in fs if f.endswith(".pt") and (f == tgt or cq in f or tgt in f)
-    ]
+    matches = [os.path.join(r, f) for sd in search_dirs if os.path.isdir(sd) for r, _, fs in os.walk(sd) for f in fs if f.endswith(".pt") and (f == tgt or cq in f or tgt in f)]
     return max(matches, key=os.path.getmtime) if matches else checkpoint_arg
 
 
@@ -176,33 +180,30 @@ def main(argv: Sequence[str] | None = None) -> int:
         ("ARCPRO_MARL_STAGE", str(args_cli.marl_stage)), ("ARCPRO_UNARBITRATED_PROB", "1.0" if args_cli.unarbitrated else "0.0"),
     ):
         os.environ[k] = v
-
+    _, apply_nurec_cli_env, configure_rtx_nurec_settings = _import_nurec()
+    nurec_active = apply_nurec_cli_env(args_cli, ROOT_DIR)
     from isaaclab.app import AppLauncher
-
     args_cli.enable_cameras = True
     simulation_app, env = AppLauncher(args_cli).app, None
     try:
+        if nurec_active:
+            configure_rtx_nurec_settings()
         import torch
         from agents.skrl_marl_wrapper import SKRLMARLFlattenWrapper
         from agents.skrl_models import ARCProActor, ARCProCritic
         from arcproLab.arcpro_marl_env import ARCProDirectMARLEnv
         from arcproLab.arcpro_marl_env_cfg import ARCProMARLEnvCfg
         from skrl.agents.torch.ppo import PPO, PPO_DEFAULT_CONFIG
-
         device = getattr(args_cli, "device", None) or "cuda:0"
         follow_idx = max(0, min(int(args_cli.follow_agent), int(args_cli.num_agents) - 1))
         env_cfg = ARCProMARLEnvCfg()
         env_cfg.scene.num_envs, env_cfg.num_agents, env_cfg.marl_stage = int(args_cli.num_envs), int(args_cli.num_agents), int(args_cli.marl_stage)
         env_cfg.enable_cameras, env_cfg.enable_depth = True, bool(args_cli.enable_depth)
-        env_cfg.use_server = not bool(args_cli.unarbitrated)
+        env_cfg.use_server, env_cfg.enable_go_signal_gate = not bool(args_cli.unarbitrated), not bool(args_cli.unarbitrated)
         env_cfg.unarbitrated_prob = 1.0 if args_cli.unarbitrated else 0.0
-        env_cfg.enable_go_signal_gate = not bool(args_cli.unarbitrated)
         env_cfg.__post_init__()
-
         raw_env = ARCProDirectMARLEnv(cfg=env_cfg, render_mode=None if getattr(args_cli, "headless", False) else "human")
-        env = SKRLMARLFlattenWrapper(
-            raw_env, vision_mode=args_cli.vision_mode, training=False, augment=False, equivariant=True, enable_depth=bool(args_cli.enable_depth)
-        )
+        env = SKRLMARLFlattenWrapper(raw_env, vision_mode=args_cli.vision_mode, training=False, augment=False, equivariant=True, enable_depth=bool(args_cli.enable_depth))
         models = {
             "policy": ARCProActor(env.observation_space, env.action_space, device, equivariant=True, vision_mode=args_cli.vision_mode),
             "value": ARCProCritic(env.state_space, env.action_space, device),
@@ -211,7 +212,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         agent_cfg["experiment"] = dict(agent_cfg.get("experiment", {}), write_interval=0, checkpoint_interval=0)
         agent = PPO(models=models, memory=None, cfg=agent_cfg, observation_space=env.observation_space, action_space=env.action_space, device=device)
         _load_ckpt(agent, _resolve_checkpoint(args_cli.checkpoint), device)
-
         obs, _ = env.reset()
         if args_cli.spawn_mode == "spread":
             obs = _apply_spread_spawns(raw_env, env, int(args_cli.num_envs), int(args_cli.num_agents))

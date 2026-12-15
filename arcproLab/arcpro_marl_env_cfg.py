@@ -207,6 +207,7 @@ class ARCProMARLEnvCfg(DirectMARLEnvCfg):
     enable_depth: bool = field(default_factory=lambda: _env_bool("ARCPRO_ENABLE_DEPTH", True))
     track_backend: str = field(default_factory=lambda: _env_str("ARCPRO_TRACK_BACKEND", "usd"))
     track_visual_usd: str = field(default_factory=lambda: _env_str("ARCPRO_TRACK_VISUAL_USD", ""))
+    track_nurec_align_json: str = field(default_factory=lambda: _env_str("ARCPRO_NUREC_ALIGN_JSON", ""))
     enable_light_dr: bool = field(default_factory=lambda: _env_bool("ARCPRO_ENABLE_LIGHT_DR", False))
     extra_camera_data_types: tuple[str, ...] = ()
     use_server: bool = True
@@ -226,6 +227,7 @@ class ARCProMARLEnvCfg(DirectMARLEnvCfg):
         self.enable_depth = bool(self.enable_depth)
         self.track_backend = (self.track_backend or "usd").strip().lower()
         self.track_visual_usd = (self.track_visual_usd or "").strip()
+        self.track_nurec_align_json = (self.track_nurec_align_json or "").strip()
         self.enable_light_dr = bool(self.enable_light_dr)
         self.extra_camera_data_types = tuple(
             str(d).strip() for d in (self.extra_camera_data_types or ()) if str(d).strip()
@@ -262,11 +264,23 @@ def build_marl_track_spawns(
         rig_cfg_cls = getattr(sim_utils, "RigidBodyPropertiesCfg", None)
         if rig_cfg_cls is not None:
             usd_kwargs["rigid_props"] = rig_cfg_cls(rigid_body_enabled=False)
+        spawn_kw: dict[str, Any] = {"translation": (0.0, 0.0, 0.0)}
+        align_json = (getattr(cfg, "track_nurec_align_json", "") or "").strip()
+        if align_json:
+            try:
+                from mdp.nurec_utils import resolve_alignment_from_path
+            except ImportError:
+                from arcproLab.mdp.nurec_utils import resolve_alignment_from_path
+
+            align = resolve_alignment_from_path(align_json)
+            if align is not None:
+                usd_kwargs["scale"] = align.scale
+                spawn_kw = {"translation": align.pos, "orientation": align.rot_wxyz}
         spawns.append(
             (
                 f"{env_regex_ns}/VisualTrack",
                 sim_utils.UsdFileCfg(**usd_kwargs),
-                {"translation": (0.0, 0.0, 0.0)},
+                spawn_kw,
             )
         )
     return spawns
