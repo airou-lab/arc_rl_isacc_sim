@@ -80,6 +80,8 @@ def build_arg_parser(include_app_launcher: bool = True) -> argparse.ArgumentPars
     parser.add_argument("--log_suffix", "--log-suffix", dest="log_suffix", type=str, default="m008_marl", help="Branch log folder suffix.")
     parser.add_argument("--kl_anchor_ckpt", "--kl-anchor-ckpt", dest="kl_anchor_ckpt", type=str, default="", help="Frozen KL anchor policy ckpt for 3DGS fine-tuning.")
     parser.add_argument("--kl_coef", "--kl-coef", dest="kl_coef", type=float, default=0.0, help="KL anchor regularization coefficient (0.0 disables).")
+    parser.add_argument("--learning_rate", "--lr", dest="learning_rate", type=float, default=3e-4, help="Actor/Critic Adam learning rate.")
+    parser.add_argument("--checkpoint_interval", "--ckpt-interval", dest="checkpoint_interval", type=int, default=25000, help="Checkpoint save interval in env steps.")
     _load_nurec_utils().add_nurec_cli_args(parser)
     if include_app_launcher:
         try:
@@ -267,7 +269,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         cfg_ppo = PPO_DEFAULT_CONFIG.copy()
         cfg_ppo["experiment"] = dict(PPO_DEFAULT_CONFIG["experiment"])
         cfg_ppo.update({
-            "rollouts": 64, "mini_batches": 16, "learning_rate": 3e-4, "random_timesteps": 0, "learning_starts": 0,
+            "rollouts": 64, "mini_batches": 16, "learning_rate": float(args_cli.learning_rate), "random_timesteps": 0, "learning_starts": 0,
             "state_preprocessor": None, "value_preprocessor": RunningStandardScaler,
             "value_preprocessor_kwargs": {"size": 1, "device": device}, "clip_predicted_values": True,
             "value_clip": 0.2, "value_loss_scale": 0.5, "mirror_symmetry_weight": 0.5,
@@ -276,7 +278,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         })
         cfg_ppo["experiment"]["directory"] = build_marl_log_dir(args_cli.log_suffix)
         cfg_ppo["experiment"]["write_interval"] = 100
-        cfg_ppo["experiment"]["checkpoint_interval"] = 25000
+        cfg_ppo["experiment"]["checkpoint_interval"] = max(1, int(args_cli.checkpoint_interval))
 
         initial_step = args_cli.initial_step
         is_fresh = bool(args_cli.fresh) or not bool(args_cli.resume)

@@ -59,6 +59,7 @@ def build_arg_parser() -> argparse.ArgumentParser:
     p.add_argument("--bake_alignment", action="store_true", default=False)
     p.add_argument("--voxel_size", type=float, default=0.035)
     p.add_argument("--asphalt_step", type=float, default=0.10)
+    p.add_argument("--style", type=str, choices=["usd_match", "dark_asphalt", "photoreal"], default="usd_match")
     p.add_argument("--src_landmarks", type=str, default="")
     p.add_argument("--dst_landmarks", type=str, default="")
     p.add_argument("--allow_scale", action=argparse.BooleanOptionalAction, default=True)
@@ -109,29 +110,26 @@ def _quat_wxyz_to_rotmat(q: tuple[float, float, float, float]) -> np.ndarray:
 def _make_surfel_chunk(
     pos: np.ndarray, rot: np.ndarray, scale_xyz: tuple[float, float, float], opacity: float, rgb: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
-    n = pos.shape[0]
-    p = min(max(float(opacity), 1e-5), 1.0 - 1e-5)
+    n, p = pos.shape[0], min(max(float(opacity), 1e-5), 1.0 - 1e-5)
     scl = np.broadcast_to(np.log(np.asarray(scale_xyz, dtype=np.float32)), (n, 3)).copy()
-    den = np.full((n, 1), math.log(p / (1.0 - p)), dtype=np.float32)
-    alb = rgb_to_sh_dc(np.clip(rgb, 0.0, 1.0).astype(np.float32))
-    return pos.astype(np.float32), rot.astype(np.float32), scl, den, alb
+    return pos.astype(np.float32), rot.astype(np.float32), scl, np.full((n, 1), math.log(p / (1.0 - p)), dtype=np.float32), rgb_to_sh_dc(np.clip(rgb, 0.0, 1.0).astype(np.float32))
 
 
 def synthesize_arcpro_track_gaussians(
-    npz_path: str, voxel_size: float = 0.035, asphalt_step: float = 0.10, seed: int = 42,
+    npz_path: str, voxel_size: float = 0.035, asphalt_step: float = 0.10, seed: int = 42, style: str = "usd_match",
 ) -> dict[str, Any]:
     """Synthesize metric, slope-aligned 3DGS surfels across all 8 ARCPro lanes and the 2.50 m hill."""
-    rng = np.random.default_rng(seed)
-    data = np.load(npz_path)
+    if (style or "").strip().lower() == "photoreal":
+        from mdp.nurec_photoreal import synthesize_photoreal_track_gaussians
+        return synthesize_photoreal_track_gaussians(npz_path, voxel_size=voxel_size, asphalt_step=asphalt_step, seed=seed)
+    rng, is_usd = np.random.default_rng(seed), (style or "usd_match").strip().lower() == "usd_match"
+    data, default_npz = np.load(npz_path), os.path.join(_ARCPRO_DIR, "mdp", "track_boundaries_1x.npz")
     y_raw, w_raw, g_raw = data["yellow"], data["white"], data["gate"]
-    default_npz = os.path.join(_ARCPRO_DIR, "mdp", "track_boundaries_1x.npz")
-    graph = (
-        load_three_loop_graph(device="cpu", bounds_path=npz_path)
-        if os.path.abspath(npz_path) == os.path.abspath(default_npz)
-        else ThreeLoopGraph(build_three_loop_graph_arrays(npz_path), device="cpu")
-    )
+    graph = load_three_loop_graph(device="cpu", bounds_path=npz_path) if os.path.abspath(npz_path) == os.path.abspath(default_npz) else ThreeLoopGraph(build_three_loop_graph_arrays(npz_path), device="cpu")
 
     step = max(1, int(round(float(asphalt_step) / graph.ds)))
+    lane_offs = (-0.20, -0.10, 0.0, 0.10, 0.19) if is_usd else (-0.11, 0.0, 0.11)
+    sh_z_off = -0.014 if is_usd else -0.008
     lane_centers, lane_quats, asp_p_list, asp_r_list, sh_p_list, sh_r_list = [], [], [], [], [], []
     for eid in range(NUM_EDGES):
         rid = eid * 3 + 1
@@ -148,16 +146,15 @@ def synthesize_arcpro_track_gaussians(
         quats = _slope_quats_wxyz(np.arctan2(tang[:, 1], tang[:, 0]), pitch)
         lane_centers.append(np.column_stack([xy, z]))
         lane_quats.append(quats)
-        asp_p_list.extend(np.column_stack([xy + off * right_n, z - 0.005]) for off in (-0.11, 0.0, 0.11))
-        asp_r_list.extend((quats, quats, quats))
-        sh_p_list.extend(np.column_stack([xy + off * right_n, z - 0.008]) for off in (0.34, 0.54))
+        asp_p_list.extend(np.column_stack([xy + off * right_n, z - 0.005]) for off in lane_offs)
+        asp_r_list.extend([quats] * len(lane_offs))
+        sh_p_list.extend(np.column_stack([xy + off * right_n, z + sh_z_off]) for off in (0.36, 0.56))
         sh_r_list.extend((quats, quats))
 
     centers_3d, quats_all = np.vstack(lane_centers), np.vstack(lane_quats)
     center_tree_3d = cKDTree(centers_3d)
     j55, j18 = np.asarray(JUNCTION_55_CENTER, dtype=np.float64), np.asarray(JUNCTION_18_CENTER, dtype=np.float64)
 
-    # Filter concrete shoulder surfels away from J55/J18 boxes and any lane/boundary lines
     sh_all, sh_r_all = np.vstack(sh_p_list), np.vstack(sh_r_list)
     dy_sh, _ = cKDTree(y_raw[:, :2]).query(sh_all[:, :2])
     dw_sh, _ = cKDTree(w_raw[:, :2]).query(sh_all[:, :2])
@@ -169,8 +166,8 @@ def synthesize_arcpro_track_gaussians(
     )
     sh_p, sh_r = sh_all[sh_keep], sh_r_all[sh_keep]
 
-    # Flat asphalt apron tiles covering J55 and J18 intersection boxes ([-1.25, +1.25] m every ~0.15 m)
-    g1d = np.linspace(-1.25, 1.25, int(round(2.5 / 0.15)) + 1)
+    apron_lim, apron_step = (1.10, 0.11) if is_usd else (1.25, 0.15)
+    g1d = np.linspace(-apron_lim, apron_lim, int(round(2.0 * apron_lim / apron_step)) + 1)
     gx, gy = np.meshgrid(g1d, g1d, indexing="ij")
     apron_xy = np.vstack([np.column_stack([c[0] + gx.ravel(), c[1] + gy.ravel()]) for c in (j55, j18)])
     apron_p = np.column_stack([apron_xy, np.full(len(apron_xy), -0.005, dtype=np.float64)])
@@ -180,19 +177,31 @@ def synthesize_arcpro_track_gaussians(
         dist, nearest = center_tree_3d.query(pts)
         return np.where((dist <= 0.65)[:, None], quats_all[nearest], np.tile(q_id, (len(pts), 1)))
 
-    y_pts = voxel_downsample_3d(y_raw, voxel_size) + np.array([0.0, 0.0, 0.003], dtype=np.float32)
-    w_pts = voxel_downsample_3d(w_raw, voxel_size) + np.array([0.0, 0.0, 0.003], dtype=np.float32)
-    g_pts = voxel_downsample_3d(g_raw, min(0.025, float(voxel_size))) + np.array([0.0, 0.0, 0.004], dtype=np.float32)
+    y_vs = min(0.018, float(voxel_size)) if is_usd else float(voxel_size)
+    w_vs = min(0.025, float(voxel_size)) if is_usd else float(voxel_size)
+    y_pts = voxel_downsample_3d(y_raw, y_vs) + np.array([0.0, 0.0, 0.003], dtype=np.float32)
+    w_pts = voxel_downsample_3d(w_raw, w_vs) + np.array([0.0, 0.0, 0.003], dtype=np.float32)
+    g_pts = voxel_downsample_3d(g_raw, min(0.022, float(voxel_size))) + np.array([0.0, 0.0, 0.004], dtype=np.float32)
 
     asp_p, asp_r = np.vstack(asp_p_list), np.vstack(asp_r_list)
-    asp_base = np.array([0.18, 0.18, 0.19], dtype=np.float32)
+    if is_usd:
+        asp_b, sh_b = np.array([0.485, 0.480, 0.445], dtype=np.float32), np.array([0.19, 0.19, 0.19], dtype=np.float32)
+        asp_rgb = asp_b + rng.uniform(-0.075, 0.075, (len(asp_p), 1)) + rng.uniform(-0.022, 0.022, (len(asp_p), 3))
+        apr_rgb = asp_b + rng.uniform(-0.075, 0.075, (len(apron_p), 1)) + rng.uniform(-0.022, 0.022, (len(apron_p), 3))
+        asp_scl, sh_scl, y_scl, w_scl, g_scl = (0.075, 0.060, 0.006), (0.14, 0.14, 0.008), (0.024, 0.0065, 0.004), (0.032, 0.009, 0.004), (0.012, 0.024, 0.004)
+        y_col, w_col, g_col = [0.88, 0.78, 0.10], [0.95, 0.94, 0.92], [0.96, 0.95, 0.93]
+    else:
+        asp_b, sh_b = np.array([0.18, 0.18, 0.19], dtype=np.float32), np.array([0.42, 0.40, 0.36], dtype=np.float32)
+        asp_rgb, apr_rgb = asp_b + rng.uniform(-0.018, 0.018, (len(asp_p), 1)), asp_b + rng.uniform(-0.018, 0.018, (len(apron_p), 1))
+        asp_scl, sh_scl, y_scl, w_scl, g_scl = (0.11, 0.11, 0.008), (0.14, 0.14, 0.010), (0.024, 0.024, 0.006), (0.024, 0.024, 0.006), (0.022, 0.022, 0.006)
+        y_col, w_col, g_col = [0.95, 0.78, 0.10], [0.95, 0.95, 0.95], [0.97, 0.97, 0.97]
     chunks = [
-        _make_surfel_chunk(asp_p, asp_r, (0.11, 0.11, 0.008), 0.985, asp_base + rng.uniform(-0.018, 0.018, (len(asp_p), 1))),
-        _make_surfel_chunk(apron_p, np.tile(q_id, (len(apron_p), 1)), (0.11, 0.11, 0.008), 0.985, asp_base + rng.uniform(-0.018, 0.018, (len(apron_p), 1))),
-        _make_surfel_chunk(sh_p, sh_r, (0.14, 0.14, 0.010), 0.95, np.array([0.42, 0.40, 0.36], dtype=np.float32) + rng.uniform(-0.015, 0.015, (len(sh_p), 1))),
-        _make_surfel_chunk(y_pts, _marking_quats(y_pts), (0.024, 0.024, 0.006), 0.99, np.tile([0.95, 0.78, 0.10], (len(y_pts), 1))),
-        _make_surfel_chunk(w_pts, _marking_quats(w_pts), (0.024, 0.024, 0.006), 0.99, np.tile([0.95, 0.95, 0.95], (len(w_pts), 1))),
-        _make_surfel_chunk(g_pts, _marking_quats(g_pts), (0.022, 0.022, 0.006), 0.995, np.tile([0.97, 0.97, 0.97], (len(g_pts), 1))),
+        _make_surfel_chunk(asp_p, asp_r, asp_scl, 0.99, asp_rgb),
+        _make_surfel_chunk(apron_p, np.tile(q_id, (len(apron_p), 1)), asp_scl, 0.99, apr_rgb),
+        _make_surfel_chunk(sh_p, sh_r, sh_scl, 0.95, sh_b + rng.uniform(-0.015, 0.015, (len(sh_p), 1))),
+        _make_surfel_chunk(y_pts, _marking_quats(y_pts), y_scl, 0.995, np.tile(y_col, (len(y_pts), 1))),
+        _make_surfel_chunk(w_pts, _marking_quats(w_pts), w_scl, 0.995, np.tile(w_col, (len(w_pts), 1))),
+        _make_surfel_chunk(g_pts, _marking_quats(g_pts), g_scl, 0.995, np.tile(g_col, (len(g_pts), 1))),
     ]
     names = ("positions", "rotations", "scales", "densities", "features_albedo")
     out: dict[str, Any] = {k: np.vstack([c[i] for c in chunks]).astype(np.float32) for i, k in enumerate(names)}
@@ -298,7 +307,7 @@ def main(argv: list[str] | None = None) -> int:
     out_path = args.output.strip() or (DEFAULT_ALIGN_RELPATH if args.mode == "fit_alignment" else DEFAULT_NUREC_TRACK_RELPATH)
     if args.mode in ("port_track", "ply_to_usdz"):
         if args.mode == "port_track":
-            g = synthesize_arcpro_track_gaussians(args.npz_path, voxel_size=args.voxel_size, asphalt_step=args.asphalt_step)
+            g = synthesize_arcpro_track_gaussians(args.npz_path, voxel_size=args.voxel_size, asphalt_step=args.asphalt_step, style=args.style)
         else:
             if not args.ply_path:
                 raise ValueError("--ply_path is required for --mode ply_to_usdz")

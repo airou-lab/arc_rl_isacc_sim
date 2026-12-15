@@ -174,6 +174,17 @@ def test_phase01b_track_builder_synthesis_alignment_and_video_pipeline(tmp_path)
     for k in ("positions", "rotations", "scales", "densities", "features_albedo", "features_specular"):
         assert np.all(np.isfinite(g[k])), f"Non-finite values in {k}"
 
+    pr_path = os.path.join(ARCPRO_LAB_DIR, "mdp", "nurec_photoreal.py")
+    pr_src = _assert_no_sim_imports(pr_path, ("isaaclab", "omni", "pxr", "carb", "msgpack"))
+    assert len(pr_src.splitlines()) < 300
+    g_ph = ntb.synthesize_arcpro_track_gaussians(os.path.join(ARCPRO_LAB_DIR, "mdp", "track_boundaries_1x.npz"), style="photoreal")
+    for cls in ("asphalt_lanes", "curbs", "grass_meadow", "berms", "trees", "markings"):
+        assert g_ph["counts"][cls] > 0, f"Missing photoreal class {cls}"
+    assert float(g_ph["positions"][:, 0].max() - g_ph["positions"][:, 0].min()) < 60.0
+    assert float(g_ph["positions"][:, 1].max() - g_ph["positions"][:, 1].min()) < 60.0
+    for k in ("positions", "rotations", "scales", "densities", "features_albedo", "features_specular"):
+        assert np.all(np.isfinite(g_ph[k])), f"Non-finite photoreal values in {k}"
+
     # Verify alignment baking preserves exact similarity math
     align = NuRecAlignment(pos=(1.5, -2.0, 0.25), rot_wxyz=(1.0, 0.0, 0.0, 0.0), scale=(2.0, 2.0, 2.0))
     sub = {k: v[:10].copy() if isinstance(v, np.ndarray) else v for k, v in g.items()}
