@@ -85,11 +85,15 @@ def _apply_steering_limits(robot_prim: Usd.Prim, stage) -> None:
 
 
 def _apply_tire_friction(robot_prim: Usd.Prim, stage) -> None:
-    """Apply rubber-on-asphalt PhysX material to all Wheel_* child prims."""
+    """Apply rubber-on-asphalt (or opt-in indoor carpet) PhysX material to all Wheel_* child prims."""
     from pxr import UsdPhysics, UsdShade
 
-    STATIC_FRICTION = 3.0
-    DYNAMIC_FRICTION = 3.0
+    try:
+        from mdp.indoor_sim2real_dr import get_tire_friction_pair
+    except ImportError:
+        from arcproLab.mdp.indoor_sim2real_dr import get_tire_friction_pair
+
+    STATIC_FRICTION, DYNAMIC_FRICTION = get_tire_friction_pair()
     RESTITUTION = 0.0
 
     for child in Usd.PrimRange(robot_prim):

@@ -12,11 +12,13 @@ try:
     from agents.skrl_models import CRITIC_MARL_DIM, VISUAL_FEATURE_DIM, load_resnet18_backbone, preprocess_camera_tensor
     from agents.skrl_wrappers import SKRLFlattenWrapper
     from mdp.depth_corridor import DepthCorridorSlicer
+    from mdp.indoor_sim2real_dr import IndoorActuatorDR, is_indoor_physics_dr_enabled
     from mdp.track_topology import DEPTH_BINS_DIM, TELEMETRY_DIM
 except ImportError:
     from arcproLab.agents.skrl_models import CRITIC_MARL_DIM, VISUAL_FEATURE_DIM, load_resnet18_backbone, preprocess_camera_tensor
     from arcproLab.agents.skrl_wrappers import SKRLFlattenWrapper
     from arcproLab.mdp.depth_corridor import DepthCorridorSlicer
+    from arcproLab.mdp.indoor_sim2real_dr import IndoorActuatorDR, is_indoor_physics_dr_enabled
     from arcproLab.mdp.track_topology import DEPTH_BINS_DIM, TELEMETRY_DIM
 
 
@@ -266,6 +268,10 @@ class SKRLMARLFlattenWrapper(Wrapper):
         return term_out, (trunc_base | timeout_mask | trunc_extra) & (~term_out)
 
     def reset(self, **kwargs: Any) -> tuple[torch.Tensor, dict[str, Any]]:
+        if self.training and is_indoor_physics_dr_enabled():
+            if getattr(self, "_actuator_dr", None) is None:
+                self._actuator_dr = IndoorActuatorDR(self.num_envs, self._device)
+            self._actuator_dr.reset()
         obs, info = self._env.reset(**kwargs) if kwargs else self._env.reset()
         info = dict(info) if isinstance(info, dict) else {}
         flat_obs = self._flatten_obs(obs)
@@ -276,7 +282,12 @@ class SKRLMARLFlattenWrapper(Wrapper):
 
     def step(self, actions: torch.Tensor) -> tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, dict[str, Any]]:
         prev_critic = self._last_critic_states
-        act_en = actions.reshape(self.base_num_envs, self._num_agents, -1)
+        act_in = actions
+        if self.training and is_indoor_physics_dr_enabled():
+            if getattr(self, "_actuator_dr", None) is None:
+                self._actuator_dr = IndoorActuatorDR(self.num_envs, self._device)
+            act_in = self._actuator_dr.apply(act_in, enabled=True)
+        act_en = act_in.reshape(self.base_num_envs, self._num_agents, -1)
         obs, rewards, terminated, truncated, info = self._env.step({a: act_en[:, i, :].contiguous() for i, a in enumerate(self.possible_agents)})
         info = dict(info) if isinstance(info, dict) else {}
         flat_obs = self._flatten_obs(obs)
@@ -286,6 +297,8 @@ class SKRLMARLFlattenWrapper(Wrapper):
         info["critic_states"] = prev_critic if prev_critic is not None else next_critic
         rew_flat = self._stack_scalar_field(rewards, torch.float32)
         term_flat, trunc_flat = self._map_dones(terminated, truncated, info)
+        if getattr(self, "_actuator_dr", None) is not None and self.training and is_indoor_physics_dr_enabled():
+            self._actuator_dr.reset(term_flat | trunc_flat)
         extras = getattr(self._unwrapped, "extras", None) or {}
         for dst_key, src_key in (
             ("speed_mps", "speed"), ("dist_white", "dist_white"), ("dist_yellow", "dist_yellow"),

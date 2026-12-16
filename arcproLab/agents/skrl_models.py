@@ -586,6 +586,9 @@ class ARCProActor(GaussianMixin, Model):
         telemetry[:, 11] = 0.0
         for idx in ACTOR_MASKED_TELEMETRY_INDICES:
             telemetry[:, idx] = 0.0
+        if os.environ.get("ARCPRO_MASK_MAP_TELEMETRY", "").strip().lower() in ("1", "true", "yes", "on"):
+            telemetry[:, 7] = 0.0
+            telemetry[:, 10] = 0.0
         return telemetry
 
     def _resolve_depth_bins(

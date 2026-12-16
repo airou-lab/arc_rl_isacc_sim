@@ -83,6 +83,11 @@ def build_arg_parser(include_app_launcher: bool = True) -> argparse.ArgumentPars
     parser.add_argument("--learning_rate", "--lr", dest="learning_rate", type=float, default=3e-4, help="Actor/Critic Adam learning rate.")
     parser.add_argument("--checkpoint_interval", "--ckpt-interval", dest="checkpoint_interval", type=int, default=25000, help="Checkpoint save interval in env steps.")
     _load_nurec_utils().add_nurec_cli_args(parser)
+    try:
+        from mdp.indoor_sim2real_dr import add_indoor_sim2real_cli_args
+    except ImportError:
+        from arcproLab.mdp.indoor_sim2real_dr import add_indoor_sim2real_cli_args
+    add_indoor_sim2real_cli_args(parser)
     if include_app_launcher:
         try:
             from isaaclab.app import AppLauncher
@@ -178,6 +183,17 @@ def _apply_checkpoint_and_resets(agent: Any, args_cli: argparse.Namespace, lr: f
                 v_lin.weight.data[:, 2:3].zero_()
                 _zero_optimizer_param_moments(agent, v_lin.weight, slice(2, 3))
 
+    if os.environ.get("ARCPRO_MASK_MAP_TELEMETRY", "").strip().lower() in ("1", "true", "yes", "on"):
+        kp_dim = int(agent.policy.num_keypoints) * 2
+        p_lin = agent.policy.policy_head[0]
+        if hasattr(p_lin, "weight") and p_lin.weight.ndim == 2:
+            with torch.no_grad():
+                for slot in (7, 10):
+                    col = kp_dim + slot
+                    if p_lin.weight.shape[1] > col:
+                        p_lin.weight.data[:, col : col + 1].zero_()
+                        _zero_optimizer_param_moments(agent, p_lin.weight, slice(col, col + 1))
+
 
 def _setup_kl_anchor_policy(agent: Any, args_cli: argparse.Namespace, device: str) -> str | None:
     coef = float(getattr(args_cli, "kl_coef", 0.0))
@@ -213,6 +229,11 @@ def _export_marl_env_vars(args_cli: argparse.Namespace) -> None:
     os.environ["ARCPRO_MARL_NUM_AGENTS"] = str(args_cli.num_agents)
     os.environ["ARCPRO_MARL_STAGE"] = str(args_cli.marl_stage)
     os.environ["ARCPRO_UNARBITRATED_PROB"] = str(args_cli.unarbitrated_prob)
+    try:
+        from mdp.indoor_sim2real_dr import apply_indoor_sim2real_cli_env
+    except ImportError:
+        from arcproLab.mdp.indoor_sim2real_dr import apply_indoor_sim2real_cli_env
+    apply_indoor_sim2real_cli_env(args_cli)
 
 
 def main(argv: Sequence[str] | None = None) -> int:

@@ -53,10 +53,15 @@ except ImportError:
 
 try:
     from mdp.visual_dr import apply_exposure_glare_shadow_dr, is_light_dr_enabled
+    from mdp.indoor_sim2real_dr import apply_indoor_visual_dr, is_indoor_visual_dr_enabled
 except ImportError:
     from arcproLab.mdp.visual_dr import (
         apply_exposure_glare_shadow_dr,
         is_light_dr_enabled,
+    )
+    from arcproLab.mdp.indoor_sim2real_dr import (
+        apply_indoor_visual_dr,
+        is_indoor_visual_dr_enabled,
     )
 
 try:
@@ -175,6 +180,8 @@ class SKRLFlattenWrapper(Wrapper):
         img = (img - mean_lum) * contrast + mean_lum + brightness
         img = img + torch.randn_like(img) * 0.02
         img = torch.clamp(img, 0.0, 1.0)
+        if is_indoor_visual_dr_enabled():
+            img = apply_indoor_visual_dr(img, enabled=True)
         if is_light_dr_enabled():
             img = apply_exposure_glare_shadow_dr(img, enabled=True)
         return img
