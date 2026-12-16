@@ -1,0 +1,33 @@
+#usda 1.0
+(
+    defaultPrim = "Track"
+    metersPerUnit = 1
+    upAxis = "Z"
+)
+
+def Xform "Track"
+{
+    # Invisible flat Z=0 PhysX collision floor for custom flat indoor NuRec 3DGS circuit scans.
+    # Keeps PhysicsCollisionAPI 100% active while rendering zero visible USD geometry.
+    uniform token purpose = "guide"
+    token visibility = "invisible"
+
+    def Mesh "FlatIndoorFloor" (
+        prepend apiSchemas = ["PhysicsCollisionAPI", "PhysicsMeshCollisionAPI"]
+    )
+    {
+        uniform token purpose = "guide"
+        token visibility = "invisible"
+        bool physics:collisionEnabled = 1
+        uniform token physics:approximation = "none"
+
+        float3[] extent = [(-60, -60, 0), (60, 60, 0)]
+        int[] faceVertexCounts = [4]
+        int[] faceVertexIndices = [0, 1, 2, 3]
+        normal3f[] normals = [(0, 0, 1), (0, 0, 1), (0, 0, 1), (0, 0, 1)] (
+            interpolation = "vertex"
+        )
+        point3f[] points = [(-60, -60, 0), (60, -60, 0), (60, 60, 0), (-60, 60, 0)]
+        uniform token subdivisionScheme = "none"
+    }
+}

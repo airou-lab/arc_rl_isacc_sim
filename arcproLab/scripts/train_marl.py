@@ -35,6 +35,15 @@ def _load_nurec_utils() -> Any:
     return nurec_utils
 
 
+def _load_training_presets() -> Any:
+    _ensure_paths()
+    try:
+        from mdp import training_presets
+    except ImportError:
+        from arcproLab.mdp import training_presets
+    return training_presets
+
+
 def resolve_marl_cli_args(args: argparse.Namespace) -> argparse.Namespace:
     """Resolve stage-aware defaults for `num_envs` (`48 // N`) and `unarbitrated_prob`."""
     num_agents = int(getattr(args, "num_agents", 2))
@@ -83,6 +92,7 @@ def build_arg_parser(include_app_launcher: bool = True) -> argparse.ArgumentPars
     parser.add_argument("--learning_rate", "--lr", dest="learning_rate", type=float, default=3e-4, help="Actor/Critic Adam learning rate.")
     parser.add_argument("--checkpoint_interval", "--ckpt-interval", dest="checkpoint_interval", type=int, default=25000, help="Checkpoint save interval in env steps.")
     _load_nurec_utils().add_nurec_cli_args(parser)
+    _load_training_presets().add_high_fidelity_cli_arg(parser)
     try:
         from mdp.indoor_sim2real_dr import add_indoor_sim2real_cli_args
     except ImportError:
@@ -229,6 +239,7 @@ def _export_marl_env_vars(args_cli: argparse.Namespace) -> None:
     os.environ["ARCPRO_MARL_NUM_AGENTS"] = str(args_cli.num_agents)
     os.environ["ARCPRO_MARL_STAGE"] = str(args_cli.marl_stage)
     os.environ["ARCPRO_UNARBITRATED_PROB"] = str(args_cli.unarbitrated_prob)
+    _load_training_presets().apply_high_fidelity_env(args_cli)
     try:
         from mdp.indoor_sim2real_dr import apply_indoor_sim2real_cli_env
     except ImportError:
@@ -240,7 +251,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     _ensure_paths()
     args_cli = build_arg_parser().parse_args(argv)
     _export_marl_env_vars(args_cli)
-    nurec_utils = _load_nurec_utils()
+    nurec_utils, presets = _load_nurec_utils(), _load_training_presets()
     nurec_active = nurec_utils.apply_nurec_cli_env(args_cli, ROOT_DIR)
 
     from isaaclab.app import AppLauncher
@@ -249,6 +260,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     simulation_app = app_launcher.app
     if nurec_active:
         nurec_utils.configure_rtx_nurec_settings()
+    if getattr(args_cli, "high_fidelity", False):
+        presets.configure_rtx_high_fidelity_settings()
     warnings.filterwarnings("ignore", category=DeprecationWarning)
 
     try:
@@ -280,13 +293,6 @@ def main(argv: Sequence[str] | None = None) -> int:
         env = SKRLMARLFlattenWrapper(
             raw_env, vision_mode=args_cli.vision_mode, training=True, equivariant=True, enable_depth=bool(args_cli.enable_depth)
         )
-        memory = RandomMemory(memory_size=64, num_envs=env.num_envs, device="cpu")
-        state_space = getattr(env, "state_space", env.observation_space)
-        models = {
-            "policy": ARCProActor(env.observation_space, env.action_space, device, equivariant=True, vision_mode=args_cli.vision_mode),
-            "value": ARCProCritic(state_space, env.action_space, device),
-        }
-
         cfg_ppo = PPO_DEFAULT_CONFIG.copy()
         cfg_ppo["experiment"] = dict(PPO_DEFAULT_CONFIG["experiment"])
         cfg_ppo.update({
@@ -297,9 +303,16 @@ def main(argv: Sequence[str] | None = None) -> int:
             "kl_anchor_coef": float(args_cli.kl_coef), "kl_threshold": 0.016,
             "entropy_loss_scale": 0.005, "time_limit_bootstrap": True, "learning_rate_scheduler": None,
         })
+        rollout_sz = presets.apply_high_fidelity_ppo_cfg(cfg_ppo, args_cli)
         cfg_ppo["experiment"]["directory"] = build_marl_log_dir(args_cli.log_suffix)
         cfg_ppo["experiment"]["write_interval"] = 100
         cfg_ppo["experiment"]["checkpoint_interval"] = max(1, int(args_cli.checkpoint_interval))
+        memory = RandomMemory(memory_size=rollout_sz, num_envs=env.num_envs, device="cpu")
+        state_space = getattr(env, "state_space", env.observation_space)
+        models = {
+            "policy": ARCProActor(env.observation_space, env.action_space, device, equivariant=True, vision_mode=args_cli.vision_mode),
+            "value": ARCProCritic(state_space, env.action_space, device),
+        }
 
         initial_step = args_cli.initial_step
         is_fresh = bool(args_cli.fresh) or not bool(args_cli.resume)
@@ -318,7 +331,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         _setup_kl_anchor_policy(agent, args_cli, device)
         print(
             f"[MARLTrain] stage={args_cli.marl_stage}, E={args_cli.num_envs}, N={args_cli.num_agents} "
-            f"(B={env.num_envs}), unarb={args_cli.unarbitrated_prob:.2f}, dir={cfg_ppo['experiment']['directory']}",
+            f"(B={env.num_envs}), unarb={args_cli.unarbitrated_prob:.2f}, hi_fid={bool(getattr(args_cli, 'high_fidelity', False))}, "
+            f"rollouts={rollout_sz}, lr={cfg_ppo['learning_rate']:.1e}, kl={cfg_ppo['kl_anchor_coef']:.3g}, dir={cfg_ppo['experiment']['directory']}",
             flush=True,
         )
         SequentialTrainer(

@@ -138,8 +138,21 @@ def _env_str(name: str, default: str) -> str:
     return raw if raw else default
 
 
-def resolve_track_usd_path(track_backend: str = "usd", track_visual_usd: str = "") -> str:
-    """Resolve collision-only vs combined track USD wrapper path."""
+def resolve_track_usd_path(
+    track_backend: str = "usd",
+    track_visual_usd: str = "",
+    track_collision_usd: str | None = None,
+) -> str:
+    """Resolve collision-only (including flat indoor Z=0) vs combined track USD wrapper path."""
+    col = (
+        os.environ.get("ARCPRO_TRACK_COLLISION_USD", "")
+        if track_collision_usd is None
+        else track_collision_usd
+    ).strip()
+    if col:
+        if col.lower() in ("flat_indoor", "indoor_flat", "flat"):
+            return os.path.join(USD_DIR, "track_collision_flat_indoor.usda")
+        return col
     backend = (track_backend or "usd").strip().lower()
     visual_usd = (track_visual_usd or "").strip()
     if backend == "nurec" or bool(visual_usd):
@@ -148,6 +161,11 @@ def resolve_track_usd_path(track_backend: str = "usd", track_visual_usd: str = "
 
 
 def _default_sim_cfg() -> SimulationCfg:
+    try:
+        from mdp.training_presets import get_physx_solver_iterations
+    except ImportError:
+        from arcproLab.mdp.training_presets import get_physx_solver_iterations
+    pos_iters, vel_iters = get_physx_solver_iterations()
     return SimulationCfg(
         dt=1.0 / 500.0,
         render_interval=10,
@@ -155,8 +173,8 @@ def _default_sim_cfg() -> SimulationCfg:
         gravity=(0.0, 0.0, -9.81),
         physx=sim_utils.PhysxCfg(
             solver_type=1,
-            max_position_iteration_count=16,
-            max_velocity_iteration_count=4,
+            max_position_iteration_count=pos_iters,
+            max_velocity_iteration_count=vel_iters,
             bounce_threshold_velocity=0.5,
             enable_ccd=True,
             enable_stabilization=True,

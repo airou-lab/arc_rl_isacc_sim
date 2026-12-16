@@ -16,9 +16,20 @@ USD_DIR = os.path.join(ARCPRO_LAB_DIR, "..", "openStreetUSD")
 
 
 def resolve_track_usd_path(
-    track_backend: str = "usd", track_visual_usd: str = ""
+    track_backend: str = "usd",
+    track_visual_usd: str = "",
+    track_collision_usd: str | None = None,
 ) -> str:
-    """Resolve collision-only vs combined track USD wrapper path."""
+    """Resolve collision-only (including flat indoor Z=0) vs combined track USD wrapper path."""
+    col = (
+        os.environ.get("ARCPRO_TRACK_COLLISION_USD", "")
+        if track_collision_usd is None
+        else track_collision_usd
+    ).strip()
+    if col:
+        if col.lower() in ("flat_indoor", "indoor_flat", "flat"):
+            return os.path.join(USD_DIR, "track_collision_flat_indoor.usda")
+        return col
     backend = (track_backend or "usd").strip().lower()
     visual_usd = (track_visual_usd or "").strip()
     if backend == "nurec" or bool(visual_usd):

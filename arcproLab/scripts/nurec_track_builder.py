@@ -24,14 +24,13 @@ _ARCPRO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if _ARCPRO_DIR not in sys.path:
     sys.path.insert(0, _ARCPRO_DIR)
 
+from mdp.nurec_indoor import resolve_sh_degree, run_auto_level_mode  # noqa: E402
 from mdp.nurec_utils import (  # noqa: E402
-    DEFAULT_NUREC_TRACK_RELPATH, NuRecAlignment, fit_rigid_alignment_3d,
-    load_alignment, read_ply_gaussians, rgb_to_sh_dc, save_alignment,
-    validate_nurec_usdz, write_nurec_usdz,
+    DEFAULT_NUREC_TRACK_RELPATH, NuRecAlignment, fit_rigid_alignment_3d, load_alignment,
+    read_ply_gaussians, rgb_to_sh_dc, save_alignment, validate_nurec_usdz, write_nurec_usdz,
 )
 from mdp.track_graph import (  # noqa: E402
-    JUNCTION_18_CENTER, JUNCTION_55_CENTER, NUM_EDGES,
-    ThreeLoopGraph, build_three_loop_graph_arrays, load_three_loop_graph,
+    JUNCTION_18_CENTER, JUNCTION_55_CENTER, NUM_EDGES, ThreeLoopGraph, build_three_loop_graph_arrays, load_three_loop_graph,
 )
 
 DEFAULT_NPZ_RELPATH: str = os.path.join("arcproLab", "mdp", "track_boundaries_1x.npz")
@@ -49,14 +48,17 @@ ARCPro_LANDMARK_PRESETS: dict[str, tuple[float, float, float]] = {
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
-    """Create the CLI argument parser supporting all 4 M009 NuRec builder modes."""
+    """Create the CLI argument parser supporting all 5 M009/M010 NuRec builder modes."""
     p = argparse.ArgumentParser(description="M009 NVIDIA NuRec 3DGS track builder & alignment tool.")
-    p.add_argument("--mode", type=str, choices=["port_track", "ply_to_usdz", "fit_alignment", "video_pipeline"], default="port_track")
+    p.add_argument("--mode", type=str, choices=["port_track", "ply_to_usdz", "fit_alignment", "auto_level", "video_pipeline"], default="port_track")
     p.add_argument("--output", type=str, default="", help=f"Default '{DEFAULT_NUREC_TRACK_RELPATH}' or '{DEFAULT_ALIGN_RELPATH}'.")
     p.add_argument("--npz_path", type=str, default=DEFAULT_NPZ_RELPATH)
     p.add_argument("--ply_path", type=str, default="")
     p.add_argument("--align_json", type=str, default="")
     p.add_argument("--bake_alignment", action="store_true", default=False)
+    p.add_argument("--sh_degree", type=int, default=-1, help="Active SH degree 0..3 (-1 = auto-detect from features_specular).")
+    p.add_argument("--flat_scale", type=float, default=1.0, help="Metric scale factor for --mode auto_level.")
+    p.add_argument("--no_center_xy", action="store_true", default=False, help="Keep original XY origin in --mode auto_level.")
     p.add_argument("--voxel_size", type=float, default=0.035)
     p.add_argument("--asphalt_step", type=float, default=0.10)
     p.add_argument("--style", type=str, choices=["usd_match", "dark_asphalt", "photoreal"], default="usd_match")
@@ -302,9 +304,11 @@ def _load_landmark_pairs(src_path: str, dst_path: str) -> tuple[np.ndarray, np.n
 
 
 def main(argv: list[str] | None = None) -> int:
-    """CLI entrypoint for `port_track`, `ply_to_usdz`, `fit_alignment`, and `video_pipeline`."""
+    """CLI entrypoint for `port_track`, `ply_to_usdz`, `fit_alignment`, `auto_level`, and `video_pipeline`."""
     args = build_arg_parser().parse_args(argv)
-    out_path = args.output.strip() or (DEFAULT_ALIGN_RELPATH if args.mode == "fit_alignment" else DEFAULT_NUREC_TRACK_RELPATH)
+    out_path = args.output.strip() or (DEFAULT_ALIGN_RELPATH if args.mode in ("fit_alignment", "auto_level") else DEFAULT_NUREC_TRACK_RELPATH)
+    if args.mode == "auto_level":
+        return run_auto_level_mode(args, out_path, apply_alignment_to_gaussians)
     if args.mode in ("port_track", "ply_to_usdz"):
         if args.mode == "port_track":
             g = synthesize_arcpro_track_gaussians(args.npz_path, voxel_size=args.voxel_size, asphalt_step=args.asphalt_step, style=args.style)
@@ -314,9 +318,10 @@ def main(argv: list[str] | None = None) -> int:
             g = read_ply_gaussians(args.ply_path)
         if args.align_json and args.bake_alignment:
             g = apply_alignment_to_gaussians(g, load_alignment(args.align_json))
-        write_nurec_usdz(out_path, g["positions"], g["rotations"], g["scales"], g["densities"], g["features_albedo"], g["features_specular"])
+        sh_deg = resolve_sh_degree(g.get("features_specular"), args.sh_degree)
+        write_nurec_usdz(out_path, g["positions"], g["rotations"], g["scales"], g["densities"], g["features_albedo"], g["features_specular"], n_active_features=sh_deg)
         info = validate_nurec_usdz(out_path)
-        print(f"[NuRec] {args.mode}: {g['positions'].shape[0]} Gaussians -> {out_path} ({info['usdz_bytes'] / 1048576:.2f} MB)")
+        print(f"[NuRec] {args.mode}: {g['positions'].shape[0]} Gaussians (SH={sh_deg}) -> {out_path} ({info['usdz_bytes'] / 1048576:.2f} MB)")
         return 0
 
     if args.mode == "fit_alignment":
