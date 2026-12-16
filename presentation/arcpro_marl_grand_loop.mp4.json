@@ -1,0 +1,32 @@
+{
+  "timestamp": "2026-12-07T18:48:58.082918+00:00",
+  "output": "/home/arika/Documents/arcpro/arcpro_system/src/examples/ARCPro_RL/arc_rl_isacc_sim/presentation/arcpro_marl_grand_loop.mp4",
+  "checkpoint": "logs/ppo_skrl_rollback_clean-baseline_m008_marl/20261204-173050/26-12-04_17-30-50-130849_TelemetryPPO/checkpoints/agent_375000.pt",
+  "width": 1280,
+  "height": 720,
+  "fps": 30,
+  "crossfade_frames": 0,
+  "total_frames": 750,
+  "total_duration_s": 25.0,
+  "clips": [
+    {
+      "name": "grand_loop",
+      "planned_steps": 19500,
+      "completed_steps": 19500,
+      "frames": 750,
+      "duration_s": 25.0,
+      "speedup": 15.6,
+      "mode": "V2I Active",
+      "s_init_m": [
+        2.0,
+        5.0,
+        8.0
+      ],
+      "auto_reset": false,
+      "reset_step": null,
+      "fault_agents": [],
+      "stagger_m": 0.0,
+      "retried": false
+    }
+  ]
+}

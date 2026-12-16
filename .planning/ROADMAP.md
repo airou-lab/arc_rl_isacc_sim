@@ -1,7 +1,7 @@
 # ARCPro RL Development Roadmap
 
 **ClearSet Project Roadmap**  
-**Last Updated:** 2026-12-01  
+**Last Updated:** 2026-12-16  
 **Active Baseline:** `rollback/clean-baseline` (canonical state tracked in `RESUME HERE.md` and `.cs/cs_turns.db`)
 
 > **Strategic Rule:** Gate each major capability behind hard exit metrics so single-robot vision control, multi-agent coordination (MARL), scene rendering (3DGS), and generative weather augmentation (Cosmos) never compound debugging complexity simultaneously.
@@ -12,11 +12,11 @@
 | :--- | :--- | :--- | :--- | :--- |
 | **Phase 0** | `M005` | Single-robot RGB lap mastery on USD *(COMPLETE — 33+ consecutive zero-reset laps, `agent_750000.pt` 5-sector verified)* | RTX 3060 (12 GB) / Isaac Sim 5.1 | Full 50.72m lap (`>1,840 steps`, zero resets) |
 | **Phase 1** | `M006` | Multi-branch 3-loop graph, stop-bar FSM (`GoSignalManager`) & `IntersectionNodeServer` adapter *(COMPLETE — Stage 2 + Phase 02/03 verified)* | RTX 3060 (12 GB) / Isaac Sim 5.1 | 24-route turn-token routing + compliant stop-bar dwell |
-| **Phase 2** | `M007` | 32-bin depth corridor, kinematic fleet traffic (Stages A/B/C), RSS/TTC safety & ROS 2 hardware bridge *(ACTIVE — Phase 05 Gate Running)* | RTX 3060 (12 GB) / Isaac Sim 5.1 | 24-route + `OUTER` 3D hill + Stage C traffic compliance (`m007_traffic_auditor.py`) |
-| **Phase 3** | `M008` | Camera-only Asymmetric MARL (`DirectMARLEnv` + batch-stacked CTDE `TelemetryPPO`, `E × N = 48`) *(NEXT — Spec: `.planning/phases/M008-SPEC.md`)* | RTX 3060 (`24×2` / `16×3`) → Workstation | V2I + Pure-Camera 4-way yielding, platooning & Stage 3 gated overtaking |
-| **Phase 4** | `M005.5` | Visual/collision proxy split, light/exposure DR & single/MARL Cosmos HDF5 recorder *(Spec: `.planning/phases/M005.5-SPEC.md`)* | RTX 3060 (12 GB) / Isaac Sim 5.1 | Default PPO/MARL unchanged; valid single & MARL multimodal HDF5 export |
-| **Phase 5** | `M009` | Real-world NuRec 3DGS `.usdz` track digital twin + KL-anchored RL fine-tuning | >24–48 GB GPU (e.g. RTX PRO 6000) + Isaac Sim 5.1 GA+/6.x | Full single & MARL laps in 3DGS scene |
-| **Phase 6** | `M010` | Offline Cosmos Transfer weather/lighting augmentation + F1Tenth fleet sim-to-real | >=48–96 GB GPU / Cloud NIM + Jetson Orin | Zero-shot robustness across lighting/glare & physical track |
+| **Phase 2** | `M007` | 32-bin depth corridor, kinematic fleet traffic (Stages A/B/C), RSS/TTC safety & ROS 2 perception bridge *(COMPLETE — `0/72` crashes, `100%` 24/24 car-following, `95.8%` 3D hills)* | RTX 3060 (12 GB) / Isaac Sim 5.1 | 24-route + `OUTER` 3D hill + Stage C traffic compliance (`m007_traffic_auditor.py`) |
+| **Phase 3** | `M008` | Camera-only Asymmetric MARL (`DirectMARLEnv` + CTDE `TelemetryPPO`, `16×3 = 48`) *(COMPLETE — Stage 3 `agent_1375000.pt`: `100%` 48/48 V2I 0 OBB + `100%` 24/24 hills; `agent_1275000.pt`: `45.8%` 22/48 Vision-Only)* | RTX 3060 (`24×2` / `16×3`) | V2I + Pure-Camera 4-way yielding, platooning & Stage 3 gated overtaking |
+| **Phase 4** | `M005.5` | Visual/collision proxy split, light/exposure DR & single/MARL Cosmos HDF5 recorder *(COMPLETE — `7a7d370`, verified live 200-step MARL HDF5/MP4 export)* | RTX 3060 (12 GB) / Isaac Sim 5.1 | Default PPO/MARL unchanged; valid single & MARL multimodal HDF5 export |
+| **Phase 5** | `M009` | Omniverse NuRec 3DGS `.usdz` track digital twin, SH-3/auto-level indoor ingestion & KL-anchored RL *(COMPLETE — `99201e5`/`d930d2e`; verified native `libnrend.so` `16×3` at `6.4 GB` VRAM + `7.5×` KL-RL jump)* | RTX 3060 (12 GB) / Isaac Sim 5.1 → RTX PRO 6000 | Native RTX 3DGS rendering + KL-anchored adaptation + real-camera SH-3/`auto_level` ready |
+| **Phase 6** | `M010` | Indoor sim-to-real hardening, high-fidelity month-scale MARL, Cosmos 10m depth/distillation & Jetson ONNX/ROS 2 deploy *(ACTIVE — Spec: `.planning/phases/M010-SPEC.md`)* | RTX 3060 → RTX PRO 6000 (96 GB) + Jetson Orin | `0%` indoor ceiling collapse, `0.0` ONNX parity/leak, Cosmos distillation & physical F1Tenth track |
 
 ---
 
@@ -35,15 +35,15 @@
 
 ---
 
-## Milestone M005.5: Scene Decoupling, Visual DR & Cosmos Capture Scaffolding *(Phase 4 — SPECIFIED; Sequenced Post-M008)*
-**Objective:** Build zero-overhead abstractions for future NuRec 3DGS scenes, Replicator visual domain randomization, and single/MARL multi-modal rollout recording (`Spec: .planning/phases/M005.5-SPEC.md`).
+## Milestone M005.5: Scene Decoupling, Visual DR & Cosmos Capture Scaffolding *(Phase 4 — COMPLETE `7a7d370`)*
+**Objective:** Build zero-overhead abstractions for NuRec 3DGS scenes, Replicator visual domain randomization, and single/MARL multi-modal rollout recording (`Spec: .planning/phases/M005.5-SPEC.md`).
 
-- [ ] **Phase 01: Track Backend & Collision Decoupling (`openStreetUSD/track_collision_only_1x.usda`)**
-  - Parameterize `ARCProSceneCfg` & `ARCProMARLSceneCfg` (`ARCPRO_TRACK_BACKEND={usd,nurec}` + `ARCPRO_TRACK_VISUAL_USD`) to isolate the invisible PhysX collision proxy from swappable visual assets.
-- [ ] **Phase 02: Lightweight Visual Domain Randomization (`arcproLab/mdp/visual_dr.py`)**
-  - Add gated `ARCPRO_ENABLE_LIGHT_DR=1` `DistantLight` azimuth/elevation/intensity/kelvin and camera exposure perturbation toggles (`0 MB` VRAM cost).
-- [ ] **Phase 03: Single & MARL Multimodal Cosmos / HDF5 Recorder (`arcproLab/scripts/cosmos_recorder.py`)**
-  - Export synchronized `rgb`, `distance_to_image_plane`, `normals`, `semantic_segmentation`, and `(obs, actions)` HDF5 demos + `arcpro_cosmos_templates.json` compatible with `hdf5_to_mp4.py` and `cosmos_prompt_gen.py`.
+- [x] **Phase 01: Track Backend & Collision Decoupling (`openStreetUSD/track_collision_only_1x.usda`, `track_collision_flat_indoor.usda`)**
+  - Parameterized `ARCProSceneCfg` & `ARCProMARLEnvCfg` (`ARCPRO_TRACK_BACKEND={usd,nurec}`, `ARCPRO_TRACK_VISUAL_USD`, `ARCPRO_TRACK_COLLISION_USD=flat_indoor`) to isolate invisible PhysX collision proxies from swappable visual assets.
+- [x] **Phase 02: Lightweight Visual Domain Randomization (`arcproLab/mdp/visual_dr.py`)**
+  - Added gated `ARCPRO_ENABLE_LIGHT_DR=1` `DistantLight` azimuth/elevation/intensity/kelvin and camera exposure perturbation toggles (`0 MB` VRAM cost).
+- [x] **Phase 03: Single & MARL Multimodal Cosmos / HDF5 Recorder (`arcproLab/scripts/cosmos_recorder.py`)**
+  - Verified live 200-step MARL multimodal HDF5 export (`logs/cosmos_demos/m0055_smoke_marl.hdf5`) + `arcpro_cosmos_templates.json` + 10m clipped-depth MP4 exporter (`cosmos_hdf5_to_mp4.py`).
 
 ---
 
@@ -61,7 +61,7 @@
 
 ---
 
-## Milestone M007: Multi-Robot Fleet Interaction & Forward Obstacle Detection / Avoidance *(Phase 2 — ACTIVE CLOSING GATE)*
+## Milestone M007: Multi-Robot Fleet Interaction & Forward Obstacle Detection / Avoidance *(Phase 2 — COMPLETE)*
 **Objective:** Introduce dynamic opponent vehicles into the simulation and equip the policy with low-latency obstacle avoidance and adaptive braking using a sensor-agnostic 32-bin forward corridor (`Spec: .planning/phases/M007-SPEC.md`). Defaults (`ARCPRO_ENABLE_DEPTH=0`, `ARCPRO_TRAFFIC_STAGE=0`) remain 100% bit-exact with M005/M006.
 
 - [x] **Phase 1: 32-Bin Geometry-Aware Depth Corridor & Equivariant `76 -> 108` Policy (`tests/test_m007_depth_corridor.py`)**
@@ -77,46 +77,41 @@
   - Extended `get_critic_state_vector()` & `ARCProCritic` (`12D -> 18D` zero-shock warm-start) and wired `--enable_depth` / `--traffic_stage` across `start_tmux_training.sh`, `train_skrl.py`, `play_skrl.py`, `autonomous_sentinel.py`, and `checkpoint_probe.py`.
 - [x] **Phase 4: Isolated Sensor-Agnostic Hardware Bridge (`arcpro_perception_bridge/`, `tests/test_m007_hardware_bridge.py`)**
   - Standardized `/arcpro/perception/range_scan_32` (`msg/RangeScan32.msg`, `SensorDataQoS`, `100 ms` staleness watchdog, RViz2 `LaserScan` companion) with zero edits to `arcproLab/policy_stack/`.
-  - Implemented plug-and-play adapters for Intel RealSense D435i/D455 (with Temporal MinZ Latch), TI IWR6843 (`60–64 GHz`) / IWR1843 (`77 GHz`) mmWave Radar (angular splatting, `100 ms` tracklets, Doppler late-fusion `SENSOR_FUSED`), and Dual MIPI CSI-2 NVMM/NITROS stereo.
-- [/] **Phase 5 (24-Route + 3D Hill + Stage C Headless Traffic Gate — `arcproLab/scripts/m007_traffic_auditor.py`):** Benchmark Stage C candidate checkpoints (`800k`, `1150k`, `1200k`+) across all 24 routes (Shield-OFF), Stage A/B lead queuing, and `OUTER` `±26.7°` 3D hill oncoming traffic (`< 10.5 GB` VRAM) to select the M007 champion.
+  - Implemented plug-and-play adapters for Intel RealSense D435i/D455 (with Temporal MinZ Latch), TI IWR6843 (`60–64 GHz`) / IWR1843 (`77 GHz`) mmWave Radar, and Dual MIPI CSI-2 NVMM/NITROS stereo.
+- [x] **Phase 5: 24-Route + 3D Hill + Stage C Headless Traffic Gate (`m007_traffic_auditor.py`):** Verified `0/72` collisions, `100%` (`24/24`) car-following, and `95.8%` `OUTER` 3D hill traversal.
 
 ---
 
-## Milestone M008: Camera-Only Asymmetric MARL *(Phase 3 — SPECIFIED & NEXT; Spec: `.planning/phases/M008-SPEC.md`)*
+## Milestone M008: Camera-Only Asymmetric MARL *(Phase 3 — COMPLETE `f13f61f`/`dd1fa96`)*
 **Objective:** Train decentralized, parameter-shared camera+depth multi-agent policies (`108D` `ARCProActor`) using batch-stacked Asymmetric CTDE MAPPO (`ARCProDirectMARLEnv` + `SKRLMARLFlattenWrapper` + `TelemetryPPO`, `E × N = 48` camera tiles on 12 GB RTX 3060) with zero V2V/GPS coordinate leakage at deployment.
 
-- [ ] **Phase 01: Multi-Agent MDP Core & Kinematic Fault Credit Assignment (`arcproLab/mdp/marl_fleet_core.py`, `go_signal_manager.py`)**
-  - Generalize `GoSignalManager` to `(E, N)` with per-episode V2I Server vs. Pure-Camera Unarbitrated (`go_signal=1.0`) ablation support.
-  - Implement conflict-free `N`-ego 3-loop spawner, all-pairs `(E, N, N-1)` 2D OBB + Frenet RSS/TTC metrics, `24D` mirror-canonicalized ego-centric Fleet Critic vector, and kinematic fault attribution (`at_fault` `-400` crash vs. innocent peer `truncated=True` value bootstrap).
-- [ ] **Phase 02: IsaacLab `ARCProDirectMARLEnv` & Multi-`TiledCamera` Scene (`arcproLab/arcpro_marl_env.py`)**
-  - Spawn `N = 2..3` articulated `F1Tenth_Metric.usd` peers + `tiled_camera_0..{N-1}` (`24×2` / `16×3 = 48` total tiles, `< 9.5 GB` VRAM) backed by a flattened `E*N` `TrackManager` and atomic `any_agent_terminated | episode_timeout` resets.
-- [ ] **Phase 03: Batch-Stacked Equivariant CTDE MAPPO & `18D -> 24D` Zero-Shock Warm-Start (`arcproLab/agents/skrl_marl_wrapper.py`)**
-  - Bypass `skrl 1.3.0` stock `MAPPO` bugs by stacking `(E, N)` into `TelemetryPPO` (`2`-slot ping-pong non-aliasing, decoupled Actor/Critic Adam, $L_{\text{sym}} = 0.5$), warm-starting directly from the M007 Stage C champion.
-- [ ] **Phase 04: 3-Stage Fleet Curriculum, V2I/Visual Ablation & Gated Straightaway Overtaking (`arcproLab/scripts/m008_marl_auditor.py`)**
-  - **Stages 1–2 (Strict RHD Lethal Yellow):** `N=2` V2I platooning/queuing $\to$ `N=3` mixed V2I (`50%`) + Pure-Camera Unarbitrated (`50%`) 4-way yielding & `OUTER` 3D hill spacing.
-  - **Stage 3 (Gated Overtaking):** Controlled `pass_allowed` straightaway overtaking around stalled (`< 0.12 m/s`) vehicles when oncoming sightlines are clear, verified via `m008_marl_auditor.py`.
+- [x] **Phase 01: Multi-Agent MDP Core & Kinematic Fault Credit Assignment (`arcproLab/mdp/marl_fleet_core.py`, `go_signal_manager.py`)**
+- [x] **Phase 02: IsaacLab `ARCProDirectMARLEnv` & Multi-`TiledCamera` Scene (`arcproLab/arcpro_marl_env.py`)**
+- [x] **Phase 03: Batch-Stacked Equivariant CTDE MAPPO & `18D -> 24D` Zero-Shock Warm-Start (`arcproLab/agents/skrl_marl_wrapper.py`)**
+- [x] **Phase 04: 3-Stage Fleet Curriculum, Odd-Parity Overtaking & Calibrated 16×3 Bake-Off (`m008_marl_auditor.py`):**
+  - `agent_1375000.pt`: **`100%` (`48/48`) V2I 4-way with `0` OBB collisions + `100%` (`24/24`) 3D hills**.
+  - `agent_1275000.pt`: Best composite score `-0.1264` with **`45.8%` (`22/48`) Pure-Camera Vision-Only 4-way** & `6` total OBB.
 
 ---
 
-## Milestone M009: Real-World 3DGS Track Twin via NVIDIA Omniverse NuRec *(Phase 4 — REAL-TO-SIM)*
-**Objective:** Reconstruct the physical test track into a photorealistic 3D Gaussian Splatting (`.usdz`) digital twin and fine-tune converged USD policies inside it. *(Requires >24–48 GB GPU + Isaac Sim 5.1 GA+ / 6.x `omni.usd.schema.omni_nurec_types` / `isaacsim.replicator.nurec_utils`.)*
+## Milestone M009: Real-World 3DGS Track Twin via NVIDIA Omniverse NuRec *(Phase 5 — COMPLETE `99201e5`/`d930d2e` + Indoor Pre-Flight)*
+**Objective:** Reconstruct/port the test track into a photorealistic 3D Gaussian Splatting (`.usdz`) digital twin and fine-tune converged USD policies inside native Isaac Sim 5.1 RTX NuRec (`Spec: .planning/phases/M009-SPEC.md`).
 
-- [ ] **Phase 1: Real-World Track Capture & 3DGRUT Reconstruction**
-  - Record multi-view track video -> reconstruct 3DGS checkpoint via `nv-tlabs/3dgrut` / NuRec pipeline -> export `.usdz` (`OmniNuRecVolume` / `ParticleField`).
-- [ ] **Phase 2: Hybrid Collision Proxy Alignment & Pre-Hydra Setup**
-  - Mount the reconstructed `.usdz` into `M005.5`'s visual track slot aligned to the metric PhysX collision proxy + `TrackManager` centerline/gates; verify clean RGB-only rendering (disabling unsupported splat annotators/frame-gen artifacts).
-- [ ] **Phase 3: KL/BC-Anchored RL Fine-Tuning in 3DGS**
-  - Warm-start from converged Phase 0/3 checkpoints and fine-tune inside 3DGS with policy regularization (RAD/OPTED pattern) to close visual appearance gaps without forgetting kinematics.
+- [x] **Phase 1: Official 3DGRUT `.usdz` Packager, PLY/SH-3 Ingestion & RANSAC Auto-Level (`nurec_utils.py`, `nurec_indoor.py`, `nurec_track_builder.py`, `nurec_photoreal.py`)**
+  - Verified real-camera NuRec rendering (`pondicherry_nurec.usdz` 2.35M SH-3 at `4.9 GB` / `+0 MB` drift / `18.87 FPS` and `room.ply` 1.09M via repo packager) plus SH-3 auto-detect & `--mode auto_level`.
+- [x] **Phase 2: Hybrid Collision Proxy Alignment (`track_collision_only_1x.usda`, `track_collision_flat_indoor.usda`) & Pre-Hydra RTX Setup**
+- [x] **Phase 3: Analytic Gaussian KL-Anchored RL Fine-Tuning in 3DGS (`TelemetryPPO` `--kl_coef`)**
+  - Verified native `16×3` (`48` cameras) on RTX 3060 in `6.4 GB` VRAM (`+0 MB` drift): `7.5×` reward jump (`116 -> 867`), `2,377`-step max lap, `mirror_equiv_err = 0.0`.
 
 ---
 
-## Milestone M010: Cosmos Transfer Hardening & Physical F1Tenth Deployment *(Phase 5 — SIM-TO-REAL)*
-**Objective:** Multiply rollout diversity across unseen weather, shadows, glare, and surface textures via NVIDIA Cosmos Transfer and deploy onto the physical F1Tenth / Jetson fleet. *(Requires >=48–96 GB GPU or cloud NIM for Cosmos Transfer inference.)*
+## Milestone M010: Indoor Sim-to-Real Hardening, Cosmos Transfer & Physical F1Tenth Deployment *(Phase 6 — ACTIVE; Spec: `.planning/phases/M010-SPEC.md`)*
+**Objective:** Harden policies against indoor ceilings/carpet/actuator latency, build the full Cosmos 10m depth/distillation and Jetson Orin ONNX/ROS 2 stack, and deploy onto physical F1Tenth hardware.
 
-- [ ] **Phase 1: Multi-Modal Capture & Prompt Suite Generation**
-  - Run `M005.5` rollout capture (`CosmosWriter` or Isaac Lab HDF5 -> `hdf5_to_mp4.py`) on converged policies; generate domain-coherent ARCPro track prompts via `cosmos_prompt_gen.py`.
-- [ ] **Phase 2: Offline Cosmos Transfer Augmentation & Encoder Distillation**
-  - Generate lighting/weather/glare/asphalt variations (`rgb`, `depth`, `edges`, `shaded_seg` Multi-ControlNet) -> repackage via `mp4_to_hdf5.py` & `merge_hdf5_datasets.py` -> distill/fine-tune visual features.
-- [ ] **Phase 3: Physical F1Tenth Fleet Sim-to-Real Validation**
-  - Deploy quantized camera-only policy (`SpatialSoftmax2d` + RealSense D455) onto physical F1Tenth chassis; benchmark single-car lap consistency and multi-car visual coordination on track.
+- [x] **Phase 0: Opt-In Indoor Sim-to-Real DR (`ca991ab`), CPU Probe (`m010_indoor_probe.py`) & High-Fidelity Month-Scale Preset (`training_presets.py`)**
+  - Cut indoor ceiling braking collapse **`56.2% -> 0.0%`** (`agent_150000.pt`) and zeroed Actor map-telemetry slots 7 & 10 (`L2 = 0.00`).
+- [x] **Phase 1: Cosmos 10m Depth-Clipped Exporter (`cosmos_hdf5_to_mp4.py`) & Offline Equivariant Visual Distillation Trainer (`cosmos_visual_distill.py`)**
+- [x] **Phase 2: Jetson Orin ONNX/TensorRT Exporter (`export_actor_onnx.py`) & ROS 2 `AckermannDriveStamped` Controller (`policy_controller.py`, `ros2_policy_node.py`)**
+  - Live-verified `44.8 MB` opset-17 ONNX export on `agent_150000.pt` (`0.0` PyTorch parity, `0.0` equivariance err, `0.0` masked-slot leak).
+- [/] **Phase 3: High-Fidelity Month-Scale MARL Bake, Custom Filmed Indoor NuRec Twin, RTX PRO 6000 Cosmos-Transfer2.5 Distillation & Physical F1Tenth Track Validation**
 

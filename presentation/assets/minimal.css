@@ -1,0 +1,746 @@
+/* ARCPro Minimal Swiss-Academic Reveal.js Theme
+ * Harmonized with presentation/figures/fig1..fig5 palette.
+ * 100% offline — zero external fonts or CDN dependencies.
+ */
+
+:root {
+  --ink: #0f172a;
+  --ink-soft: #334155;
+  --muted: #64748b;
+  --hairline: #e2e8f0;
+  --border: #cbd5e1;
+  --surface: #f8fafc;
+  --white: #ffffff;
+
+  --teal: #0d9488;
+  --teal-soft: #f0fdfa;
+  --blue: #2563eb;
+  --blue-soft: #eff6ff;
+  --orange: #ea580c;
+  --orange-soft: #fff7ed;
+  --indigo: #4f46e5;
+  --indigo-soft: #f5f3ff;
+  --red: #dc2626;
+
+  --r-background-color: #ffffff;
+  --r-main-font: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI",
+    "Helvetica Neue", Arial, sans-serif;
+  --r-heading-font: var(--r-main-font);
+  --r-code-font: "JetBrains Mono", ui-monospace, "SFMono-Regular", Menlo,
+    Consolas, monospace;
+  --r-main-font-size: 20px;
+  --r-main-color: var(--ink);
+  --r-heading-color: var(--ink);
+  --r-link-color: var(--teal);
+  --r-link-color-hover: var(--blue);
+  --r-selection-background-color: #ccfbf1;
+  --r-selection-color: var(--ink);
+}
+
+html,
+body,
+.reveal-viewport {
+  background: var(--white);
+  color: var(--ink);
+  font-family: var(--r-main-font);
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+.reveal {
+  font-family: var(--r-main-font);
+  font-size: 20px;
+  font-weight: 400;
+  color: var(--ink);
+}
+
+.reveal .slides {
+  text-align: left;
+}
+
+.reveal .slides section {
+  box-sizing: border-box;
+  width: 1280px;
+  height: 720px;
+  padding: 36px 56px 34px 56px;
+}
+
+.reveal .slides section.present,
+.reveal .slides section.past,
+.reveal .slides section.future {
+  display: flex !important;
+  flex-direction: column;
+}
+
+/* Override Reveal inline hidden slides without breaking flex on visible slide */
+.reveal .slides section[hidden] {
+  display: none !important;
+}
+
+/* Typography */
+.reveal h1,
+.reveal h2,
+.reveal h3 {
+  font-family: var(--r-heading-font);
+  color: var(--ink);
+  letter-spacing: -0.025em;
+  text-transform: none;
+  margin: 0;
+}
+
+.reveal p {
+  margin: 0;
+  line-height: 1.48;
+  color: var(--ink-soft);
+}
+
+.reveal strong {
+  color: var(--ink);
+  font-weight: 650;
+}
+
+.reveal code {
+  font-family: var(--r-code-font);
+  font-size: 0.84em;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-radius: 4px;
+  padding: 1px 5px;
+  color: var(--ink);
+  white-space: nowrap;
+}
+
+/* Slide Header */
+.slide-hdr {
+  flex: 0 0 auto;
+  padding-bottom: 12px;
+  margin-bottom: 16px;
+  border-bottom: 1px solid var(--hairline);
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+}
+
+.slide-hdr-left {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.kicker {
+  font-family: var(--r-code-font);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--teal);
+}
+
+.slide-hdr h2 {
+  font-size: 27px;
+  font-weight: 700;
+  line-height: 1.15;
+}
+
+.hdr-tag {
+  font-family: var(--r-code-font);
+  font-size: 12px;
+  color: var(--muted);
+  white-space: nowrap;
+  padding-bottom: 2px;
+}
+
+/* Main Content Area */
+.slide-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Persistent Minimal Footer */
+.slide-ftr {
+  flex: 0 0 auto;
+  margin-top: 12px;
+  padding-top: 8px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 11.5px;
+  color: #94a3b8;
+  letter-spacing: 0.02em;
+}
+
+/* Reveal UI Controls — Whisper Quiet */
+.reveal .progress {
+  height: 3px;
+  background: var(--hairline);
+  color: var(--teal);
+}
+
+.reveal .progress span {
+  background: var(--teal);
+}
+
+.reveal .slide-number {
+  right: 92px;
+  bottom: 24px;
+  background: transparent;
+  color: var(--muted);
+  font-family: var(--r-code-font);
+  font-size: 12px;
+  padding: 0;
+}
+
+.reveal .slide-number a {
+  color: var(--muted);
+  text-decoration: none;
+}
+
+.reveal .controls {
+  right: 12px;
+  bottom: 12px;
+  color: var(--border);
+  transform: scale(0.65);
+  transform-origin: bottom right;
+}
+
+.reveal .controls button:hover {
+  color: var(--teal);
+}
+
+/* ----------------------------------------------------------
+ * Slide 1 — Hero Title Layout
+ * ---------------------------------------------------------- */
+.slide-title {
+  justify-content: space-between;
+  padding-top: 52px !important;
+  padding-bottom: 62px !important;
+}
+
+.title-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--r-code-font);
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.title-top .dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--teal);
+  margin-right: 10px;
+  vertical-align: middle;
+}
+
+.title-main {
+  margin: auto 0;
+  max-width: 1040px;
+}
+
+.title-accent {
+  width: 52px;
+  height: 3.5px;
+  background: var(--teal);
+  margin-bottom: 24px;
+  border-radius: 2px;
+}
+
+.slide-title h1 {
+  font-size: 46px;
+  font-weight: 750;
+  line-height: 1.12;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+  margin-bottom: 20px;
+}
+
+.title-sub {
+  font-size: 21px;
+  font-weight: 400;
+  color: var(--muted);
+  line-height: 1.4;
+  max-width: 860px;
+}
+
+.kpi-strip {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 28px;
+  padding-top: 24px;
+  border-top: 1px solid var(--hairline);
+}
+
+.kpi-item {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.kpi-val {
+  font-size: 30px;
+  font-weight: 750;
+  letter-spacing: -0.03em;
+  color: var(--ink);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.1;
+}
+
+.kpi-val.accent {
+  color: var(--teal);
+}
+
+.kpi-lbl {
+  font-size: 13px;
+  color: var(--muted);
+  line-height: 1.35;
+}
+
+.key-hint {
+  position: fixed;
+  left: 56px;
+  bottom: 22px;
+  font-family: var(--r-code-font);
+  font-size: 11px;
+  color: #94a3b8;
+  pointer-events: none;
+  z-index: 5;
+}
+
+/* ----------------------------------------------------------
+ * 2x2 Minimal Grid (Slides 2 & 10)
+ * ---------------------------------------------------------- */
+.grid-2x2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-content: center;
+  gap: 40px 48px;
+  flex: 1 1 auto;
+  padding: 8px 0;
+}
+
+.card-min {
+  border-top: 2px solid var(--ink);
+  padding: 18px 8px 8px 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.card-min.accent-teal { border-top-color: var(--teal); }
+.card-min.accent-blue { border-top-color: var(--blue); }
+.card-min.accent-orange { border-top-color: var(--orange); }
+.card-min.accent-indigo { border-top-color: var(--indigo); }
+
+.card-num {
+  font-family: var(--r-code-font);
+  font-size: 11.5px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--muted);
+}
+
+.card-min h3 {
+  font-size: 20px;
+  font-weight: 680;
+  line-height: 1.25;
+  color: var(--ink);
+}
+
+.card-min p {
+  font-size: 16px;
+  line-height: 1.54;
+  color: var(--ink-soft);
+}
+
+/* ----------------------------------------------------------
+ * Hero Figure + Bottom Takeaway Strip (Slides 3, 5, 7, 8, 9)
+ * ---------------------------------------------------------- */
+.fig-stage {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 2px 0;
+}
+
+.fig-stage img {
+  max-width: 100%;
+  max-height: 432px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  display: block;
+  margin: 0;
+  border: none;
+  box-shadow: none;
+}
+
+.takeaway-row {
+  flex: 0 0 auto;
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 24px;
+  border-top: 1px solid var(--hairline);
+  padding-top: 14px;
+  margin-top: 10px;
+}
+
+.takeaway-row.cols-2 {
+  grid-template-columns: repeat(2, 1fr);
+  gap: 36px;
+}
+
+.takeaway-item {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.takeaway-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+  letter-spacing: -0.01em;
+}
+
+.takeaway-title .pip {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  margin-right: 6px;
+  vertical-align: 1px;
+  background: var(--teal);
+}
+
+.takeaway-title .pip.blue { background: var(--blue); }
+.takeaway-title .pip.orange { background: var(--orange); }
+.takeaway-title .pip.indigo { background: var(--indigo); }
+.takeaway-title .pip.red { background: var(--red); }
+
+.takeaway-item p {
+  font-size: 13.5px;
+  line-height: 1.42;
+  color: var(--muted);
+}
+
+/* ----------------------------------------------------------
+ * Slide 4 — Split Compute Specs + Staged Ladder
+ * ---------------------------------------------------------- */
+.split-2 {
+  display: grid;
+  grid-template-columns: 1.05fr 1fr;
+  gap: 48px;
+  flex: 1 1 auto;
+  align-items: center;
+  padding: 14px 0;
+}
+
+.stat-stack {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 20px;
+}
+
+.stat-row {
+  padding: 18px 20px;
+  background: var(--surface);
+  border: 1px solid var(--hairline);
+  border-left: 3px solid var(--teal);
+  border-radius: 4px;
+}
+
+.stat-row.blue { border-left-color: var(--blue); }
+.stat-row.orange { border-left-color: var(--orange); }
+
+.stat-row-top {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+
+.stat-row-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.stat-row-metric {
+  font-family: var(--r-code-font);
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--teal);
+}
+
+.stat-row.blue .stat-row-metric { color: var(--blue); }
+.stat-row.orange .stat-row-metric { color: var(--orange); }
+
+.stat-row p {
+  font-size: 14px;
+  line-height: 1.45;
+  color: var(--ink-soft);
+}
+
+.ladder {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  border-left: 1.5px solid var(--hairline);
+  padding-left: 24px;
+  gap: 14px;
+}
+
+.ladder-step {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.ladder-step::before {
+  content: "";
+  position: absolute;
+  left: -30px;
+  top: 6px;
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: var(--white);
+  border: 2.5px solid var(--teal);
+}
+
+.ladder-step.indigo::before { border-color: var(--indigo); }
+.ladder-step.blue::before { border-color: var(--blue); }
+.ladder-step.orange::before { border-color: var(--orange); }
+
+.ladder-tag {
+  font-family: var(--r-code-font);
+  font-size: 11.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+  text-transform: uppercase;
+}
+
+.ladder-step h3 {
+  font-size: 16.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.ladder-step p {
+  font-size: 13.8px;
+  line-height: 1.42;
+  color: var(--ink-soft);
+}
+
+/* ----------------------------------------------------------
+ * Slide 6 — Live Video Showcase + Clip Switcher
+ * ---------------------------------------------------------- */
+.video-layout {
+  display: grid;
+  grid-template-columns: 1fr 316px;
+  gap: 26px;
+  flex: 1 1 auto;
+  min-height: 0;
+  align-items: start;
+}
+
+.video-col {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.video-frame {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  background: #0b1120;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.video-frame video {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  background: #0b1120;
+}
+
+.reel-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.reel-pills {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.reel-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--white);
+  color: var(--ink-soft);
+  font-family: var(--r-main-font);
+  font-size: 12.5px;
+  font-weight: 600;
+  padding: 6px 11px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.reel-btn:hover {
+  border-color: var(--teal);
+  color: var(--ink);
+}
+
+.reel-btn.active {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--white);
+}
+
+.video-meta {
+  font-family: var(--r-code-font);
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.clip-list {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.clip-list-hdr {
+  font-family: var(--r-code-font);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin-bottom: 2px;
+}
+
+.clip-item {
+  appearance: none;
+  text-align: left;
+  width: 100%;
+  background: var(--white);
+  border: 1px solid var(--hairline);
+  border-left: 3px solid var(--hairline);
+  border-radius: 4px;
+  padding: 9px 11px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.clip-item:hover {
+  background: var(--surface);
+  border-left-color: var(--teal);
+}
+
+.clip-item.active {
+  background: var(--teal-soft);
+  border-color: #99f6e4;
+  border-left-color: var(--teal);
+}
+
+.clip-item-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 6px;
+  margin-bottom: 2px;
+}
+
+.clip-name {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.clip-speed {
+  font-family: var(--r-code-font);
+  font-size: 11px;
+  color: var(--teal);
+  font-weight: 600;
+}
+
+.clip-desc {
+  font-size: 12px;
+  line-height: 1.35;
+  color: var(--muted);
+}
+
+/* ----------------------------------------------------------
+ * Optional On-Screen Speaker Notes Drawer (Press 'N')
+ * Fallback if podium Chrome blocks 'S' popup windows over file://
+ * ---------------------------------------------------------- */
+#notes-drawer {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  width: min(960px, 90vw);
+  max-height: 30vh;
+  overflow-y: auto;
+  background: rgba(15, 23, 42, 0.94);
+  color: #f1f5f9;
+  border: 1px solid #334155;
+  border-radius: 8px;
+  padding: 16px 22px;
+  font-size: 15px;
+  line-height: 1.55;
+  z-index: 9999;
+  display: none;
+}
+
+#notes-drawer.open {
+  display: block;
+}
+
+#notes-drawer .nd-hdr {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--r-code-font);
+  font-size: 11px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: #5eead4;
+  margin-bottom: 6px;
+}
+
+/* Print / PDF Export Cleanups */
+@media print {
+  .key-hint,
+  #notes-drawer,
+  .reel-bar {
+    display: none !important;
+  }
+  .reveal .controls,
+  .reveal .progress {
+    display: none !important;
+  }
+}

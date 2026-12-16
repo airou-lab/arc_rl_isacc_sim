@@ -1,0 +1,831 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ARCPro — Camera-Only Multi-Agent Autonomous Driving</title>
+  <link rel="stylesheet" href="assets/reveal/reset.css" />
+  <link rel="stylesheet" href="assets/reveal/reveal.css" />
+  <link rel="stylesheet" href="assets/minimal.css" />
+</head>
+<body>
+  <div class="reveal">
+    <div class="slides">
+
+      <!-- ============================================================
+           SLIDE 1: TITLE & HOOK
+           ============================================================ -->
+      <section class="slide-title">
+        <div class="title-top">
+          <span><span class="dot"></span>ARCPro &bull; Decentralized Multi-Robot Autonomy</span>
+          <span>Isaac Sim &bull; F1Tenth 1:10 Fleet</span>
+        </div>
+
+        <div class="title-main">
+          <div class="title-accent"></div>
+          <h1>Teaching a Fleet of Miniature Race Cars to Share the Road Using Only Onboard Cameras</h1>
+          <p class="title-sub">
+            Decentralized multi-robot traffic coordination across 4-way intersections, platoons,
+            and steep 3D hills — trained on a single consumer GPU with zero GPS or V2V radio.
+          </p>
+        </div>
+
+        <div class="kpi-strip">
+          <div class="kpi-item">
+            <span class="kpi-val accent">21k</span>
+            <span class="kpi-lbl">Shared policy parameters<br />Zero GPS, map, or V2V comms</span>
+          </div>
+          <div class="kpi-item">
+            <span class="kpi-val">48</span>
+            <span class="kpi-lbl">Live cameras (16&times;3 USD &amp; 3DGS)<br />5.6&ndash;6.6 GB VRAM, +0 MB drift</span>
+          </div>
+          <div class="kpi-item">
+            <span class="kpi-val">0.000</span>
+            <span class="kpi-lbl">Mirror bias &amp; ONNX parity err<br />44.8 MB Jetson TRT-ready export</span>
+          </div>
+          <div class="kpi-item">
+            <span class="kpi-val accent">100%</span>
+            <span class="kpi-lbl">Stage 3 V2I 4-way (48/48, 0 OBB)<br />100% 2.5 m hills &bull; 0% indoor collapse</span>
+          </div>
+        </div>
+
+        <aside class="notes">
+          Most multi-robot traffic demonstrations rely on overhead motion capture, GPS, or constant
+          vehicle-to-vehicle radio broadcasts to keep robots from colliding. We trained a shared
+          21,000-parameter camera-and-depth policy across 48 parallel simulated cameras on a single
+          12 GB consumer GPU — hitting 100% on 3-car V2I 4-way crossings and 2.5-meter hills with
+          zero collisions, running live inside NVIDIA NuRec 3D Gaussian Splatting, hardening against
+          indoor ceilings and carpet, and exporting a bit-exact 44.8 MB ONNX policy ready for Jetson Orin.
+        </aside>
+      </section>
+
+      <!-- ============================================================
+           SLIDE 2: PROBLEM & MOTIVATION
+           ============================================================ -->
+      <section>
+        <div class="slide-hdr">
+          <div class="slide-hdr-left">
+            <span class="kicker">01 / Motivation</span>
+            <h2>Why Decentralized Camera-Only Traffic Is Hard</h2>
+          </div>
+          <span class="hdr-tag">Onboard Perception &amp; Multi-Agent Control</span>
+        </div>
+
+        <div class="slide-body">
+          <div class="grid-2x2">
+            <div class="card-min accent-blue">
+              <span class="card-num">Challenge 01</span>
+              <h3>No Global Localization or V2V Radio</h3>
+              <p>
+                At deployment, each car sees only its own <strong>224&times;224 front RGB</strong> image,
+                a <strong>32-bin forward depth corridor</strong>, onboard wheel speed, and a high-level
+                turn intent (left, straight, or right) — no map coordinates or peer broadcasts.
+              </p>
+            </div>
+
+            <div class="card-min accent-teal">
+              <span class="card-num">Challenge 02</span>
+              <h3>Partial Observability at Intersections</h3>
+              <p>
+                Perpendicular cross-traffic enters 4-way junctions from tight front-camera blind spots
+                with shifting perspectives, while oncoming cars share narrow two-lane roads with lethal
+                double-yellow medians.
+              </p>
+            </div>
+
+            <div class="card-min accent-orange">
+              <span class="card-num">Challenge 03</span>
+              <h3>3D Terrain Breaks Naive Depth Detectors</h3>
+              <p>
+                Steep <strong>&plusmn;26.7&deg; ramps</strong> (2.5 m elevation climb) push empty asphalt
+                above the flat camera horizon, causing naive obstacle detectors to falsely brake and
+                freeze at the base of hills.
+              </p>
+            </div>
+
+            <div class="card-min accent-indigo">
+              <span class="card-num">Challenge 04</span>
+              <h3>Multi-Agent Collision Credit Assignment</h3>
+              <p>
+                When three live robots interact and one causes a crash, naive fleet resets punish
+                innocent peers alongside the offender — corrupting value estimates and stalling
+                policy convergence.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-ftr">
+          <span>ARCPro &bull; Camera-Only Asymmetric MARL</span>
+        </div>
+
+        <aside class="notes">
+          In real indoor and urban environments, GPS drops out and V2V links aren't always available —
+          each vehicle still has to react safely to what is directly in front of it. That creates tough
+          perception and control challenges: a robot must distinguish a steep upward road ramp from a
+          stopped car ahead, and yield at an intersection without knowing the exact coordinates of nearby
+          traffic. During training, we also have to make sure that if one car makes a mistake, the other
+          two cars don't get wrongly penalized for a crash they didn't cause.
+        </aside>
+      </section>
+
+      <!-- ============================================================
+           SLIDE 3: SYSTEM ARCHITECTURE (FIG 1)
+           ============================================================ -->
+      <section>
+        <div class="slide-hdr">
+          <div class="slide-hdr-left">
+            <span class="kicker">02 / Architecture</span>
+            <h2>Shared Mirror-Symmetric Policy &amp; Training-Only Coach</h2>
+          </div>
+          <span class="hdr-tag">Asymmetric CTDE &bull; 21k Core Params</span>
+        </div>
+
+        <div class="slide-body">
+          <div class="fig-stage">
+            <img src="figures/fig1_system_architecture.png"
+                 alt="Decentralized camera-only multi-robot control architecture diagram" />
+          </div>
+
+          <div class="takeaway-row">
+            <div class="takeaway-item">
+              <span class="takeaway-title"><span class="pip blue"></span>Onboard Perception Only</span>
+              <p>Frozen ResNet-18 extracts <strong>32 RGB keypoints</strong> (115&deg; FOV) paired with a slope-filtered <strong>32-bin depth scan</strong> (&plusmn;42&deg;).</p>
+            </div>
+            <div class="takeaway-item">
+              <span class="takeaway-title"><span class="pip"></span>Exact Mirror Symmetry</span>
+              <p>Fusing scene + horizontal mirror guarantees <strong>0.000 L/R steering bias</strong> by construction across every robot.</p>
+            </div>
+            <div class="takeaway-item">
+              <span class="takeaway-title"><span class="pip indigo"></span>Stripped at Deployment</span>
+              <p>Privileged lane error, headway, TTC &amp; fault credit guide the Critic in training, then vanish completely on the car.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-ftr">
+          <span>ARCPro &bull; Camera-Only Asymmetric MARL</span>
+        </div>
+
+        <aside class="notes">
+          This diagram separates what runs on each robot at deployment from what only exists during
+          training. On the car, everything flows through a tiny 21,000-parameter controller that reads
+          only onboard camera keypoints, a 32-bin depth corridor, wheel speed, and turn intent — with
+          no map coordinates or radio links. During training, a separate coach network gets to see exact
+          distances and identifies which car was actually at fault in a collision, giving clean learning
+          signals to innocent peers before being discarded at deployment.
+        </aside>
+      </section>
+
+      <!-- ============================================================
+           SLIDE 4: SCALING ON A SINGLE CONSUMER GPU
+           ============================================================ -->
+      <section>
+        <div class="slide-hdr">
+          <div class="slide-hdr-left">
+            <span class="kicker">03 / Training System</span>
+            <h2>Scaling 48 Live Cameras on a Single 12 GB RTX 3060</h2>
+          </div>
+          <span class="hdr-tag">16&times;3 Parallel Worlds &bull; Staged Curriculum</span>
+        </div>
+
+        <div class="slide-body">
+          <div class="split-2">
+            <div class="stat-stack">
+              <div class="stat-row">
+                <div class="stat-row-top">
+                  <span class="stat-row-title">Constant-Tile Fleet Simulation</span>
+                  <span class="stat-row-metric">48 RGB+Depth</span>
+                </div>
+                <p>
+                  16 independent 3-loop worlds each host 3 live articulated F1Tenth cars
+                  (<code>16 &times; 3 = 48</code> tiled camera streams) inside
+                  <strong>6.0&ndash;6.6 GB VRAM</strong> with <strong>+0 MB memory drift</strong>.
+                </p>
+              </div>
+
+              <div class="stat-row blue">
+                <div class="stat-row-top">
+                  <span class="stat-row-title">At-Fault Collision Attribution</span>
+                  <span class="stat-row-metric">Clean GAE</span>
+                </div>
+                <p>
+                  Only the robot kinematically responsible for an inter-car collision receives the
+                  terminal fault penalty; innocent peers truncate cleanly and preserve value bootstrapping.
+                </p>
+              </div>
+
+              <div class="stat-row orange">
+                <div class="stat-row-top">
+                  <span class="stat-row-title">Mixed V2I + Vision-Only Stage 2</span>
+                  <span class="stat-row-metric">Dual Mode</span>
+                </div>
+                <p>
+                  Training blends V2I intersection signal cues with unarbitrated signal-free episodes
+                  so the same onboard weights practice yielding purely from sight.
+                </p>
+              </div>
+            </div>
+
+            <div class="ladder">
+              <div class="ladder-step indigo">
+                <span class="ladder-tag">Stage 0 &bull; M005</span>
+                <h3>Single-Car RGB Lap Mastery</h3>
+                <p>Lock down pure-vision lane keeping and mirror symmetry on the USD track (33 consecutive zero-reset laps).</p>
+              </div>
+
+              <div class="ladder-step blue">
+                <span class="ladder-tag">Stage 1 &bull; M006</span>
+                <h3>24-Route Graph &amp; Stop-Bar Signals</h3>
+                <p>Add left/straight/right turn commands, visual stop-line dwell, and networked V2I intersection arbitration.</p>
+              </div>
+
+              <div class="ladder-step orange">
+                <span class="ladder-tag">Stage 2 &bull; M007</span>
+                <h3>32-Bin Depth &amp; Dynamic Traffic</h3>
+                <p>Introduce slope-filtered forward depth (rejecting &plusmn;26.7&deg; ramps), car-following, and cross-traffic yielding.</p>
+              </div>
+
+              <div class="ladder-step">
+                <span class="ladder-tag">Stage 3 &bull; M008</span>
+                <h3>Decentralized 3-Car MARL Fleet</h3>
+                <p>Warm-start shared 21k Actor into 2-car V2I platoons, then scale to 3-car mixed V2I &amp; vision-only fleets.</p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-ftr">
+          <span>ARCPro &bull; Camera-Only Asymmetric MARL</span>
+        </div>
+
+        <aside class="notes">
+          You don't need a server rack to train vision-based multi-robot fleets if you keep the policy
+          compact and engineer the simulation budget carefully. By running 16 three-car worlds in
+          parallel, we collect 48 synchronized camera streams inside roughly 6.4 GB of GPU memory on an
+          ordinary RTX 3060. Just as importantly, we build skills in stages — locking down lane keeping,
+          traffic-light stops, and 3D hill depth filtering before asking three live policies to negotiate
+          intersections without signals.
+        </aside>
+      </section>
+
+      <!-- ============================================================
+           SLIDE 5: MILESTONE PROGRESSION (FIG 2)
+           ============================================================ -->
+      <section>
+        <div class="slide-hdr">
+          <div class="slide-hdr-left">
+            <span class="kicker">04 / Progression</span>
+            <h2>Milestone Capability Ladder: Gated by Headless Audits</h2>
+          </div>
+          <span class="hdr-tag">M005 &rarr; M006 &rarr; M007 &rarr; M008</span>
+        </div>
+
+        <div class="slide-body">
+          <div class="fig-stage">
+            <img src="figures/fig2_milestone_progression.png"
+                 alt="Milestone capability ladder from M005 single-car laps to M008 3-car MARL fleet" />
+          </div>
+
+          <div class="takeaway-row">
+            <div class="takeaway-item">
+              <span class="takeaway-title"><span class="pip indigo"></span>M005 &rarr; M006 Foundation</span>
+              <p><strong>33 zero-reset laps</strong> (5/5 sectors) extended to a continuous 3-loop, 24-route directed graph with stop-bar compliance.</p>
+            </div>
+            <div class="takeaway-item">
+              <span class="takeaway-title"><span class="pip orange"></span>M007 Zero-Crash Depth</span>
+              <p>Slope-filtered 32-bin depth reaches <strong>0/72 crashes</strong>, 100% (24/24) car-following, and 95.8% steep 3D hills.</p>
+            </div>
+            <div class="takeaway-item">
+              <span class="takeaway-title"><span class="pip"></span>M008 3-Car MARL Fleet</span>
+              <p><strong>100% platoons (24/24)</strong>, <strong>100% 3D hills (48/48)</strong>, and <strong>83.3% strict V2I 4-way</strong> (22/24 done, 0 gridlocks).</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-ftr">
+          <span>ARCPro &bull; Camera-Only Asymmetric MARL</span>
+        </div>
+
+        <aside class="notes">
+          Rather than jumping straight to multi-agent driving, every milestone had to pass an automated
+          headless physics audit before we moved forward. In M005 a single car learned to run 33
+          consecutive laps without a single reset; M006 added multi-branch turns and traffic lights;
+          and M007 introduced forward depth sensing that dropped inter-car collisions to zero. That
+          strong single-car foundation allowed M008 to scale to three live interacting robots with 100%
+          success on platooning and steep 3D hills, and 83.3% strict pass rate (91.7% completions) on
+          unshielded V2I 4-way crossings.
+        </aside>
+      </section>
+
+      <!-- ============================================================
+           SLIDE 6: LIVE SHOWCASE VIDEO (INLINE CHROME H.264)
+           ============================================================ -->
+      <section id="slide-video">
+        <div class="slide-hdr">
+          <div class="slide-hdr-left">
+            <span class="kicker">05 / Live Simulation</span>
+            <h2>Decentralized 3-Car MARL Fleet in Isaac Sim</h2>
+          </div>
+          <span class="hdr-tag">720p H.264 &bull; Zero-Reset Rollouts</span>
+        </div>
+
+        <div class="slide-body">
+          <div class="video-layout">
+            <div class="video-col">
+              <div class="video-frame">
+                <video id="demo-video"
+                       controls
+                       playsinline
+                       preload="metadata"
+                       poster="assets/showcase_poster.jpg">
+                  <source src="arcpro_marl_showcase.mp4" type="video/mp4" />
+                </video>
+              </div>
+
+              <div class="reel-bar">
+                <div class="reel-pills">
+                  <button type="button" class="reel-btn active"
+                          data-src="arcpro_marl_showcase.mp4"
+                          data-meta="25.0s montage • 183s sim (6.0x–9.6x) • 5 scenarios">
+                    5-Scenario Showcase
+                  </button>
+                  <button type="button" class="reel-btn"
+                          data-src="arcpro_marl_full_lap.mp4"
+                          data-meta="25.0s • 120s sim (6,000 steps @ 4.8x) • V2I Active">
+                    Full Lap Convoy
+                  </button>
+                  <button type="button" class="reel-btn"
+                          data-src="arcpro_marl_grand_loop.mp4"
+                          data-meta="25.0s • 390s sim (19,500 steps @ 15.6x) • 3D Loop">
+                    Grand Loop 3D
+                  </button>
+                </div>
+                <span id="video-meta" class="video-meta">25.0s montage &bull; 183s sim (6.0&times;&ndash;9.6&times;)</span>
+              </div>
+            </div>
+
+            <div class="clip-list">
+              <span class="clip-list-hdr">Individual Scenarios (Click to Play)</span>
+
+              <button type="button" class="clip-item"
+                      data-src="clips/convoy_pip.mp4"
+                      data-meta="Clip 1/5 • 36s sim @ 7.2x → 5.0s • V2I Active">
+                <div class="clip-item-top">
+                  <span class="clip-name">1. 3-Car Convoy + PiP</span>
+                  <span class="clip-speed">7.2&times;</span>
+                </div>
+                <p class="clip-desc">Shared 21k policy with live onboard RGB &amp; 32-bin depth overlay.</p>
+              </button>
+
+              <button type="button" class="clip-item"
+                      data-src="clips/v2i_four_way.mp4"
+                      data-meta="Clip 2/5 • 36s sim @ 6.0x → 6.0s • V2I Active">
+                <div class="clip-item-top">
+                  <span class="clip-name">2. V2I 4-Way Crossing</span>
+                  <span class="clip-speed">6.0&times;</span>
+                </div>
+                <p class="clip-desc">Unshielded neural braking at stop bars and sequential turn-taking.</p>
+              </button>
+
+              <button type="button" class="clip-item"
+                      data-src="clips/visual_yield.mp4"
+                      data-meta="Clip 3/5 • 32s sim @ 6.0x → 5.4s • Vision Only">
+                <div class="clip-item-top">
+                  <span class="clip-name">3. Vision-Only Yielding</span>
+                  <span class="clip-speed">6.0&times;</span>
+                </div>
+                <p class="clip-desc">Signals disabled — cars negotiate crossing strictly via camera &amp; depth.</p>
+              </button>
+
+              <button type="button" class="clip-item"
+                      data-src="clips/platoon_queue.mp4"
+                      data-meta="Clip 4/5 • 31s sim @ 6.6x → 4.7s • V2I Active">
+                <div class="clip-item-top">
+                  <span class="clip-name">4. Adaptive Platoon Queue</span>
+                  <span class="clip-speed">6.6&times;</span>
+                </div>
+                <p class="clip-desc">32-bin depth regulates tight 3-car spacing without V2V broadcasts.</p>
+              </button>
+
+              <button type="button" class="clip-item"
+                      data-src="clips/hill_3d.mp4"
+                      data-meta="Clip 5/5 • 48s sim @ 9.6x → 5.0s • V2I Active">
+                <div class="clip-item-top">
+                  <span class="clip-name">5. 3D Hill + Oncoming</span>
+                  <span class="clip-speed">9.6&times;</span>
+                </div>
+                <p class="clip-desc">Full &plusmn;26.7&deg; (2.5 m) climb, crest pass, and descent with zero false stops.</p>
+              </button>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-ftr">
+          <span>ARCPro &bull; Camera-Only Asymmetric MARL &nbsp;&bull;&nbsp; Press <code>V</code> to play / pause video</span>
+        </div>
+
+        <aside class="notes">
+          This 25-second showcase compresses over three minutes of continuous Isaac Sim physics
+          rollouts across five different start points and traffic regimes. Notice the picture-in-picture
+          overlay showing what the robot actually sees — no bounding boxes or ground-truth map lines,
+          just the raw front camera and 32 depth bins. You can see the fleet handle coordinated 4-way
+          intersections, tight platooning, and the full 2.5-meter 3D hill climb with oncoming traffic.
+          (You can also click any individual scenario on the right, or switch to the 25-second Full Lap
+          or Grand Loop 3D reels below the player.)
+        </aside>
+      </section>
+
+      <!-- ============================================================
+           SLIDE 7: SAFETY & 3D TERRAIN ROBUSTNESS (FIG 4)
+           ============================================================ -->
+      <section>
+        <div class="slide-hdr">
+          <div class="slide-hdr-left">
+            <span class="kicker">06 / Quantitative Safety</span>
+            <h2>Obstacle Collisions Drop to Zero &amp; Steep 3D Hills Reach 100%</h2>
+          </div>
+          <span class="hdr-tag">Headless Physics Audits</span>
+        </div>
+
+        <div class="slide-body">
+          <div class="fig-stage">
+            <img src="figures/fig4_safety_and_3d_terrain.png"
+                 alt="Dynamic obstacle safety collisions dropping to zero and 3D hill traversal reaching 100 percent" />
+          </div>
+
+          <div class="takeaway-row cols-2">
+            <div class="takeaway-item">
+              <span class="takeaway-title"><span class="pip red"></span>Car-Following Collisions: 9 &rarr; 5 &rarr; 0</span>
+              <p>In M007 headless traffic audits, car-following pass rate climbs from <strong>62.5% (15/24)</strong> at 100k steps to <strong>100.0% (24/24, 0 crashes)</strong> at 375k steps.</p>
+            </div>
+            <div class="takeaway-item">
+              <span class="takeaway-title"><span class="pip"></span>Slope-Invariant 3D Hill Traversal</span>
+              <p>Rejecting &plusmn;26.7&deg; asphalt ramps pushes hill climbing from <strong>75.0% (M006)</strong> to <strong>95.8% (M007)</strong> and <strong>100.0% (48/48 cars, 0 false stops at 2.58 m)</strong> in M008.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-ftr">
+          <span>ARCPro &bull; Camera-Only Asymmetric MARL</span>
+        </div>
+
+        <aside class="notes">
+          These plots verify that safety and geometric invariance hold quantitatively, not just in
+          cherry-picked video clips. On the left, dynamic car-following rises steadily to 24 out of 24
+          passes with zero inter-vehicle crashes by 375k steps. On the right, our surface-slope depth
+          filter rejects steep 26.7-degree asphalt ramps while still detecting cars — eliminating false
+          stops all the way to the 2.58-meter summit with three live robots sharing the hill.
+        </aside>
+      </section>
+
+      <!-- ============================================================
+           SLIDE 8: LEARNING CURVES & MIRROR SYMMETRY (FIG 3)
+           ============================================================ -->
+      <section>
+        <div class="slide-hdr">
+          <div class="slide-hdr-left">
+            <span class="kicker">07 / Learning Dynamics</span>
+            <h2>Training Progression &amp; Exact Symmetry Across 252 Checkpoints</h2>
+          </div>
+          <span class="hdr-tag">Endurance &amp; Equivariance Forensics</span>
+        </div>
+
+        <div class="slide-body">
+          <div class="fig-stage">
+            <img src="figures/fig3_training_curves.png"
+                 alt="Training curves for multi-agent fleet survival, M005 endurance, and 252-checkpoint symmetry audit" />
+          </div>
+
+          <div class="takeaway-row">
+            <div class="takeaway-item">
+              <span class="takeaway-title"><span class="pip"></span>Sustained Fleet Survival</span>
+              <p>Stage 1 24&times;2 MARL approaches the <strong>9,000-step (3 min)</strong> horizon cap while Stage 2 adapts to mixed signal-free traffic.</p>
+            </div>
+            <div class="takeaway-item">
+              <span class="takeaway-title"><span class="pip indigo"></span>Single-Car Endurance Base</span>
+              <p>M005 pure-RGB foundation reached <strong>33.0 consecutive laps</strong> (180k continuous steps) with zero resets.</p>
+            </div>
+            <div class="takeaway-item">
+              <span class="takeaway-title"><span class="pip red"></span>Architectural Turning Point</span>
+              <p>80 legacy policies drifted left; <strong>all 172 equivariant checkpoints</strong> (M005&rarr;M008) hold exact <strong>0.000 L/R error</strong>.</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-ftr">
+          <span>ARCPro &bull; Camera-Only Asymmetric MARL</span>
+        </div>
+
+        <aside class="notes">
+          Across training history, you can see how the 33-lap single-car foundation carries directly into
+          multi-agent survival approaching the 9,000-step (3-minute) episode horizon cap in Stage 1.
+          Most notably on the bottom-right plot, probing all 252 checkpoints across the project reveals
+          a sharp architectural turning point: 80 legacy models suffered persistent left-drift steering
+          bias, while every single one of our 172 equivariant checkpoints holds an exact 0.000 left-right
+          symmetry error.
+        </aside>
+      </section>
+
+      <!-- ============================================================
+           SLIDE 9: V2I COORDINATION VS. VISION-ONLY YIELDING (FIG 5)
+           ============================================================ -->
+      <section>
+        <div class="slide-hdr">
+          <div class="slide-hdr-left">
+            <span class="kicker">08 / Scientific Ablation</span>
+            <h2>V2I Signal Coordination vs. Pure Vision-Only Yielding</h2>
+          </div>
+          <span class="hdr-tag">Calibrated 16&times;3 Bake-Off &bull; Shield-OFF</span>
+        </div>
+
+        <div class="slide-body">
+          <div class="fig-stage">
+            <img src="figures/fig5_v2i_vs_vision_only.png"
+                 alt="Calibrated 16x3 bake-off comparing V2I signal coordination against pure vision-only yielding" />
+          </div>
+
+          <div class="takeaway-row">
+            <div class="takeaway-item">
+              <span class="takeaway-title"><span class="pip"></span>+60.4 pt V2I Multiplier</span>
+              <p>Stage 1 Champion achieves <strong>83.3% strict (20/24; 22/24 done)</strong> with V2I signals vs. <strong>22.9% (11/48)</strong> vision-only, while both hold 100% platoons &amp; hills.</p>
+            </div>
+            <div class="takeaway-item">
+              <span class="takeaway-title"><span class="pip orange"></span>Perpendicular FOV Blind Spot</span>
+              <p>At the stop bar, crossing peers lie outside the front bumper's &plusmn;57.5&deg; RGB / &plusmn;42&deg; depth cone — making signal-free 4-way yielding genuinely hard.</p>
+            </div>
+            <div class="takeaway-item">
+              <span class="takeaway-title"><span class="pip blue"></span>Stage 3 Odd-Parity Breakthrough</span>
+              <p>Final 16&times;3 bake-off hits <strong>100% V2I 4-way (48/48, 0 OBB)</strong> + 24/24 hills (<code>1375k</code>) and doubles pure-vision yielding to <strong>45.8% (22/48)</strong> (<code>1275k</code>).</p>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-ftr">
+          <span>ARCPro &bull; Camera-Only Asymmetric MARL</span>
+        </div>
+
+        <aside class="notes">
+          This calibrated comparison isolates our central scientific question: how much does lightweight
+          intersection coordination help compared to driving purely by sight? Both policies ace platooning
+          and steep 3D hills at 100%, and in our completed Stage 3 odd-parity 16x3 bake-off our champion
+          (1375k) reached 100% (48/48) V2I 4-way compliance with zero collisions while 1275k doubled
+          pure vision-only yielding to 45.8% (22/48).
+        </aside>
+      </section>
+
+      <!-- ============================================================
+           SLIDE 10: VERIFIED SIM-TO-REAL BASELINE (M005.5 / M009 / M010)
+           ============================================================ -->
+      <section>
+        <div class="slide-hdr">
+          <div class="slide-hdr-left">
+            <span class="kicker">09 / Current Baseline</span>
+            <h2>Sim-to-Real Stack Built &amp; Verified (M005.5 &rarr; M010)</h2>
+          </div>
+          <span class="hdr-tag">156 Pure-CPU Contract Tests &bull; Live RTX &amp; ONNX Verified</span>
+        </div>
+
+        <div class="slide-body">
+          <div class="grid-2x2">
+            <div class="card-min accent-indigo">
+              <span class="card-num">M009 &bull; Native RTX NuRec 3DGS</span>
+              <h3>Official 3DGRUT .usdz Twin &amp; KL-RL</h3>
+              <p>
+                Native <code>libnrend.so</code> (<code>3dgut-nrend</code>) verified at
+                <strong>16&times;3 (48 cams, 6.4 GB VRAM, +0 MB drift)</strong> &amp; 2.35M-splat real scans.
+                KL-anchored RL delivered a <strong>7.5&times; reward jump</strong>; auto SH-3 &amp;
+                <code>--mode auto_level</code> + flat <code>Z=0</code> proxy ready.
+              </p>
+            </div>
+
+            <div class="card-min accent-orange">
+              <span class="card-num">M010 &bull; Indoor Domain Hardening</span>
+              <h3>Ceiling Collapse Cut 56.2% &rarr; 0.0%</h3>
+              <p>
+                Added indoor ceiling/wall/truss DR, dark carpet/epoxy shifts, RealSense FOV crop,
+                carpet friction (<strong>1.05/0.89</strong>), 0&ndash;40 ms actuator lag DR, and zeroed
+                map telemetry (<strong>slots 7 &amp; 10 = 0.00</strong>) &mdash; eliminating braking collapse at <code>150k</code>.
+              </p>
+            </div>
+
+            <div class="card-min accent-blue">
+              <span class="card-num">M010 &bull; Jetson Orin Deployment</span>
+              <h3>Bit-Exact ONNX + 50 Hz ROS 2 Node</h3>
+              <p>
+                Exported self-contained <strong>44.8 MB opset-17 ONNX</strong> (<code>0.0</code> PyTorch parity,
+                <code>0.0</code> mirror err, <code>0.0</code> masked-slot leak) + <code>trtexec --fp16</code> metadata
+                and <code>AckermannDriveStamped</code> ROS 2 controller with camera/depth/odom watchdogs &amp; E-stop.
+              </p>
+            </div>
+
+            <div class="card-min accent-teal">
+              <span class="card-num">M005.5 + M010 &bull; Cosmos Transfer Prep</span>
+              <h3>10 m Clipped Depth &amp; Visual Distillation</h3>
+              <p>
+                Built multimodal MARL HDF5 recorder, fixed IsaacLab&rsquo;s 1.5 m depth zebra-stripe wrap
+                with <strong>10 m clipped linear/log MP4 export</strong>, and verified equivariant offline
+                visual distillation (frozen kinematic head, <code>0.0</code> mirror error).
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-ftr">
+          <span>ARCPro &bull; Current Sim-to-Real Baseline (Dec 2026)</span>
+        </div>
+
+        <aside class="notes">
+          Every major sim-to-real engineering pillar from our earlier roadmap is now implemented and
+          verified. Native NVIDIA NuRec 3D Gaussian Splatting runs 48 parallel cameras inside 6.4 GB
+          VRAM with KL-anchored adaptation; indoor domain randomization eliminated our 56.2% indoor
+          ceiling braking collapse down to 0% while stripping all map-dependent telemetry slots; our
+          44.8 MB ONNX opset-17 model and 50 Hz ROS 2 AckermannDriveStamped safety controller are
+          verified at zero numerical error; and our 10-meter clipped depth exporter and offline Cosmos
+          visual distillation trainer are tested on real MARL rollouts.
+        </aside>
+      </section>
+
+      <!-- ============================================================
+           SLIDE 11: ACTIVE HIGH-FIDELITY BAKE & HARDWARE ROADMAP
+           ============================================================ -->
+      <section>
+        <div class="slide-hdr">
+          <div class="slide-hdr-left">
+            <span class="kicker">10 / Next Steps</span>
+            <h2>Long-Horizon High-Fidelity Training &amp; Hardware Closure</h2>
+          </div>
+          <span class="hdr-tag">Active Month-Scale Run &amp; Physical Validation</span>
+        </div>
+
+        <div class="slide-body">
+          <div class="grid-2x2">
+            <div class="card-min accent-teal">
+              <span class="card-num">Active Now &bull; Month-Scale Preset</span>
+              <h3>Ultra-High-Fidelity KL-Anchored MARL</h3>
+              <p>
+                Running <code>--high_fidelity</code> Stage 3 (16&times;3): <strong>RTX 8 spp</strong>
+                lighting/shadows/AO/AA, <strong>PhysX 24/8</strong> solver iters, <code>rollouts=128</code>,
+                <code>lr=1e-4</code>, <strong>KL anchor (0.015)</strong> to <code>150k</code>, and full indoor DR over <strong>8M steps</strong>.
+              </p>
+            </div>
+
+            <div class="card-min accent-indigo">
+              <span class="card-num">Awaiting Track Video &bull; M009 Indoor</span>
+              <h3>Custom Physical Circuit 3DGS Twin</h3>
+              <p>
+                Film the physical indoor track (including a 25&ndash;35 cm car-height pass) &rarr;
+                COLMAP + 3DGRUT &rarr; <code>--mode auto_level</code> + SH-3 <code>.usdz</code> on the
+                flat <code>Z=0</code> PhysX floor &rarr; KL-anchored RL fine-tuning.
+              </p>
+            </div>
+
+            <div class="card-min accent-orange">
+              <span class="card-num">Awaiting RTX PRO 6000 (96 GB) &bull; M010</span>
+              <h3>Cosmos-Transfer2.5-2B Batch Distillation</h3>
+              <p>
+                Batch-translate 10 m depth-clipped MARL rollouts across unseen indoor lighting, glare,
+                carpet, and epoxy surfaces (~65 GB VRAM), then run <code>cosmos_visual_distill.py</code>
+                to align 32 Spatial Softmax keypoints.
+              </p>
+            </div>
+
+            <div class="card-min accent-blue">
+              <span class="card-num">Physical Fleet &bull; Jetson Orin</span>
+              <h3>Closed-Loop Track Validation</h3>
+              <p>
+                Compile <code>arcpro_m010_agent_150k.onnx</code> via <code>trtexec --fp16</code> on
+                Jetson Orin, launch <code>ros2_policy_node.py</code> with RealSense D455 + odometry,
+                and benchmark single-car &amp; multi-car indoor laps.
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <div class="slide-ftr">
+          <span>ARCPro &bull; Camera-Only Asymmetric MARL &rarr; Physical F1Tenth Fleet</span>
+        </div>
+
+        <aside class="notes">
+          With the entire software, ONNX/ROS 2, NuRec, and Cosmos pipeline built and verified, we are
+          launching a month-scale maximum-fidelity KL-anchored Stage 3 indoor MARL run to bake rock-solid
+          multi-agent skills without depth-braking drift. Once we film our custom indoor track and the
+          RTX PRO 6000 workstation arrives, we drop the video straight into our SH-3 auto-level NuRec
+          pipeline and Cosmos-Transfer2.5 distillation trainer, and deploy the compiled TensorRT engine
+          directly onto the physical F1Tenth Jetson Orin fleet.
+        </aside>
+      </section>
+
+    </div>
+  </div>
+
+  <!-- Minimal hint (visible on title slide, hidden on print) -->
+  <div id="key-hint" class="key-hint">&larr; &rarr; navigate &bull; F fullscreen &bull; S notes window &bull; N inline notes</div>
+
+  <!-- Optional inline notes drawer (toggle with 'N') -->
+  <div id="notes-drawer" role="region" aria-label="Speaker Notes">
+    <div class="nd-hdr">
+      <span>Speaker Notes</span>
+      <span>Press N to close</span>
+    </div>
+    <div id="notes-drawer-body"></div>
+  </div>
+
+  <script src="assets/reveal/reveal.js"></script>
+  <script src="assets/reveal/notes.js"></script>
+  <script>
+    const deck = new Reveal({
+      width: 1280,
+      height: 720,
+      margin: 0.035,
+      minScale: 0.2,
+      maxScale: 2.0,
+      center: false,
+      controls: true,
+      controlsTutorial: false,
+      progress: true,
+      slideNumber: "c/t",
+      hash: true,
+      history: true,
+      transition: "fade",
+      transitionSpeed: "fast",
+      backgroundTransition: "none",
+      plugins: [RevealNotes]
+    });
+
+    deck.initialize().then(() => {
+      const video = document.getElementById("demo-video");
+      const videoMeta = document.getElementById("video-meta");
+      const reelBtns = Array.from(document.querySelectorAll(".reel-btn"));
+      const clipBtns = Array.from(document.querySelectorAll(".clip-item"));
+      const allSelectors = [...reelBtns, ...clipBtns];
+      const keyHint = document.getElementById("key-hint");
+      const drawer = document.getElementById("notes-drawer");
+      const drawerBody = document.getElementById("notes-drawer-body");
+
+      function setVideoSource(btn, autoplay) {
+        const src = btn.getAttribute("data-src");
+        const meta = btn.getAttribute("data-meta") || "";
+        allSelectors.forEach((b) => b.classList.remove("active"));
+        btn.classList.add("active");
+        if (videoMeta) videoMeta.textContent = meta;
+        if (video && src) {
+          video.pause();
+          video.src = src;
+          video.load();
+          if (autoplay) {
+            video.play().catch(() => {});
+          }
+        }
+      }
+
+      allSelectors.forEach((btn) => {
+        btn.addEventListener("click", (ev) => {
+          ev.stopPropagation();
+          setVideoSource(btn, true);
+        });
+      });
+
+      function updateNotesDrawer() {
+        const slide = deck.getCurrentSlide();
+        const aside = slide ? slide.querySelector("aside.notes") : null;
+        drawerBody.textContent = aside ? aside.textContent.trim().replace(/\s+/g, " ") : "(No notes for this slide)";
+      }
+
+      function updateHintVisibility() {
+        const idx = deck.getIndices().h;
+        keyHint.style.display = idx === 0 ? "block" : "none";
+      }
+
+      deck.on("slidechanged", (ev) => {
+        if (video && ev.previousSlide && ev.previousSlide.id === "slide-video") {
+          video.pause();
+        }
+        updateNotesDrawer();
+        updateHintVisibility();
+      });
+
+      document.addEventListener("keydown", (ev) => {
+        if (ev.target && ["INPUT", "TEXTAREA", "SELECT"].includes(ev.target.tagName)) return;
+        const key = ev.key.toLowerCase();
+        if (key === "n") {
+          drawer.classList.toggle("open");
+          updateNotesDrawer();
+        } else if (key === "v") {
+          const slide = deck.getCurrentSlide();
+          if (slide && slide.id === "slide-video" && video) {
+            if (video.paused) {
+              video.play().catch(() => {});
+            } else {
+              video.pause();
+            }
+          }
+        }
+      });
+
+      updateNotesDrawer();
+      updateHintVisibility();
+    });
+  </script>
+</body>
+</html>

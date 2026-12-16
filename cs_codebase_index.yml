@@ -1,32 +1,32 @@
 # ClearSet Codebase Map & RAG Query Guide
 clearset_version: '1.0'
 database: '.cs/cs_codebase.db'
-last_updated: '2026-12-07T01:18:06.623187+00:00Z'
-git_commit: 'e8ac6403875ddc4f23b860a4e6ebaad1598f2d23'
+last_updated: '2026-12-16T20:16:04.503480+00:00Z'
+git_commit: 'ca991ab1fb653f42ef92fccd53149cbf1d3acda8'
 stats:
-  total_indexed_files: 208
-  total_symbols: 1382
+  total_indexed_files: 234
+  total_symbols: 1654
 
 domain_tags:
   api:
     category: 'layer'
-    matching_entities: 1
-    sample_targets: ["tests/verify_rerouted_track.py"]
+    matching_entities: 2
+    sample_targets: ["tests/verify_rerouted_track.py", "arcpro_perception_bridge/policy_controller.py"]
   config:
     category: 'config'
     matching_entities: 13
-    sample_targets: ["arcproLab/arcpro_marl_env_cfg.py", "arcproLab/arcpro_env_cfg.py", "arcproLab/arcpro_marl_env.py", "arcproLab/mdp/curriculum_config.py", "arcproLab/policy_stack/agent/agent_env_wrapper.py"]
+    sample_targets: ["arcproLab/mdp/curriculum_config.py", "arcproLab/policy_stack/agent/agent_env_wrapper.py", "arcproLab/policy_stack/agent/config.py", "arcproLab/policy_stack/tests/mock_env_utils.py", "arcproLab/policy_stack/envs/registry.py"]
   database:
     category: 'layer'
     matching_entities: 3
-    sample_targets: ["arcproLab/agents/skrl_models.py", "arcproLab/policy_stack/baselines/dave2/model.py", "arcproLab/scripts/init_gsd_db.py"]
+    sample_targets: ["arcproLab/policy_stack/baselines/dave2/model.py", "arcproLab/scripts/init_gsd_db.py", "arcproLab/agents/skrl_models.py"]
   robotics:
     category: 'domain'
-    matching_entities: 4
-    sample_targets: ["arcpro_perception_bridge/ros2_node.py", "arcproLab/arcpro_robot_cfg.py", "arcproLab/scripts/test_intersection_crossing.py", "arcproLab/scripts/list_robot_joints.py"]
+    matching_entities: 5
+    sample_targets: ["arcpro_perception_bridge/ros2_node.py", "arcproLab/arcpro_robot_cfg.py", "arcproLab/scripts/test_intersection_crossing.py", "arcproLab/scripts/list_robot_joints.py", "arcpro_perception_bridge/ros2_policy_node.py"]
   testing:
     category: 'layer'
-    matching_entities: 63
+    matching_entities: 68
     sample_targets: ["pytest.ini", "arcproLab/test_rewards.py", "arcproLab/policy_stack/pytest.ini", "arcproLab/policy_stack/tests/mock_env_utils.py", "arcproLab/policy_stack/tests/test_intersection_worker.py"]
 
 query_templates:

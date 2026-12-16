@@ -103,21 +103,29 @@ These plots verify that safety and geometric invariance hold quantitatively, not
 
 - **Platoon & 3D hill mastery holds across both policies:** Both Stage 1 Champion (`375k`) and Stage 2 Mixed (`250k`) achieve **`100.0%` (`24/24`) platooning** and **`100.0%` (`48/48`) 3D hills** with **`0` crashes**.
 - **Quantifying the value of V2I (`+60.4 pts`):** On unshielded 4-way intersections, Stage 1 Champion achieves **`83.3%` (`20/24` strict, `22/24` completions)** with V2I signals vs. **`22.9%` (`11/48`)** when signals are removed.
-- **Why signal-free 4-way yielding is genuinely hard:** Narrow front-bumper camera FOV (`±57.5°` RGB / `±42°` depth) creates perpendicular blind spots at the stop bar; early Stage 2 mixed training (`50k → 150k → 250k`) is steadily cutting vision-only collisions (`30 → 28 → 22`) and achieves `0` V2I collisions at `250k`, while still recovering turn/braking sharpness (`45.8%` V2I, `8.3%` vision-only).
-- **Clear engineering takeaway:** Lightweight stop-bar signals provide an immediate `+60 pt` safety multiplier today, while closing the remaining pure-vision gap motivates wider-FOV / multi-frame temporal perception next.
+- **Stage 3 odd-parity breakthrough:** The final `16×3` bake-off pushed `agent_1375000.pt` to **`100.0%` (`48/48`) V2I 4-way with `0` OBB collisions** and `100%` (`24/24`) 3D hills, while `agent_1275000.pt` doubled pure vision-only yielding to **`45.8%` (`22/48`)**.
+- **Clear engineering takeaway:** Lightweight stop-bar signals deliver `100%` collision-free 4-way arbitration today, while pure-camera yielding has already climbed from `22.9%` to `45.8%`.
 
 **Speaker Notes:**  
-This calibrated comparison isolates our central scientific question: how much does lightweight intersection coordination help compared to driving purely by sight? Both policies ace platooning and steep 3D hills at 100%, and with simple stop-bar V2I signals our champion passes 83.3% of unshielded 4-way intersections (91.7% completions) with zero gridlocks. Removing signals drops pass rate to 22.9% due to perpendicular camera blind spots, and while our ongoing Stage 2 mixed training is steadily reducing vision-only collisions from 30 down to 22, fully signal-free 4-way yielding remains an active open challenge.
+This calibrated comparison isolates our central scientific question: how much does lightweight intersection coordination help compared to driving purely by sight? Both policies ace platooning and steep 3D hills at 100%, and in our completed Stage 3 odd-parity 16x3 bake-off our champion (`1375k`) reached 100% (48/48) V2I 4-way compliance with zero collisions while `1275k` doubled pure vision-only yielding to 45.8% (22/48).
 
 ---
 
-## Slide 9: Honest Limitations & Roadmap
-**Title:** Known Gaps & Path to Physical F1Tenth Deployment
+## Slide 10: Verified Sim-to-Real Baseline (M005.5 → M010)
+**Title:** Sim-to-Real Stack Built & Verified (`156` Pure-CPU Contract Tests, Live RTX & ONNX Verified)
 
-- **Next in sim — Stage 3 gated overtaking:** Enable passing around stalled vehicles (`< 0.12 m/s`) on clear straightaways while guarding against oncoming traffic and lane-linger traps.
-- **Indoor carpet sim-to-real physics gaps:** Before real-track deployment, we must randomize tire friction (`3.0` sim vs. `0.6–1.2` indoor carpet), match physical steering limits (`~39°` sim vs. `~20–24°` real), model open-diff drivetrain drag, and align camera FOV/aspect (`115°` square sim vs. `~69°` D435i / `~90°` D455 `16:9`).
-- **Deployable ROS 2 inference bridge:** Complete the `rclpy` node, `RangeScan32` message build, and ONNX/TensorRT export publishing `AckermannDriveStamped` commands—while removing remaining training-only telemetry dependencies (`lookahead_kappa` and lateral velocity requiring EKF/VIO).
-- **Photorealistic closing loop (M009–M010):** Fine-tune inside a real-world Omniverse NuRec 3D Gaussian Splatting (`.usdz`) track twin and augment lighting/glare via Cosmos Transfer.
+- **M009 Native RTX NuRec 3DGS:** Official 3DGRUT `.usdz` packager verified at `16×3` (`48` cameras, `6.4 GB` VRAM, `+0 MB` drift) + 2.35M-splat real camera scans; KL-anchored RL delivered a `7.5×` reward jump; auto SH-3 specular detection, RANSAC `--mode auto_level`, and flat `Z=0` indoor collision proxy ready.
+- **M010 Indoor Domain Hardening:** Added indoor ceiling/wall/truss DR, dark carpet/epoxy shifts, RealSense FOV crop, carpet tire friction (`1.05/0.89`), `0–40 ms` actuator lag DR, and masked map telemetry (`slots 7 & 10 L2 = 0.00`), cutting indoor ceiling braking collapse **`56.2% → 0.0%`** (`agent_150000.pt`).
+- **M010 Jetson Orin Deployment:** Exported self-contained **`44.8 MB` opset-17 ONNX** (`0.0` PyTorch parity, `0.0` mirror error, `0.0` masked-slot leak) + `trtexec --fp16` metadata and 50 Hz ROS 2 `AckermannDriveStamped` controller with camera/depth/odom watchdogs & E-stop.
+- **M005.5 + M010 Cosmos Transfer Prep:** Multimodal MARL HDF5 recorder + `10 m` depth-clipped MP4 exporter (eliminating IsaacLab's `1.5 m` uint8 zebra-stripe wrap) + equivariant offline visual distillation trainer (`0.0` mirror error, frozen kinematic head).
 
-**Speaker Notes:**  
-We want to be completely transparent about what still separates simulation from physical carpet racing. Inside simulation, our next step is Stage 3 gated overtaking around stalled cars; for hardware transfer, an internal audit flagged concrete gaps in carpet tire friction, narrower real steering angles, RealSense camera aspect ratios, and finishing the ROS 2 inference node. Addressing those physics and bridge gaps—followed by 3D Gaussian Splatting track reconstruction and Cosmos visual augmentation—gives us a clear, measurable path to the physical F1Tenth fleet.
+---
+
+## Slide 11: Long-Horizon High-Fidelity Training & Hardware Closure
+**Title:** Active Month-Scale Run & Remaining Physical Milestones
+
+- **Active now — Ultra-High-Fidelity Month-Scale MARL (`--high_fidelity`):** Stage 3 `16×3` (`48` cameras) with **RTX `8 spp`** lighting/shadows/AO/AA, **PhysX `24/8`** solver iterations, `rollouts = 128`, `lr = 1e-4`, **KL anchor (`0.015`)** to `agent_150000.pt`, and full indoor DR over **`8M` steps**.
+- **Awaiting track video — Custom Indoor NuRec Twin:** Film physical indoor track (including `25–35 cm` car-height pass) → COLMAP + 3DGRUT → `--mode auto_level` + SH-3 `.usdz` on flat `Z=0` PhysX floor → KL-anchored RL fine-tuning.
+- **Awaiting RTX PRO 6000 (96 GB) — Cosmos-Transfer2.5-2B Batch Distillation:** Translate `10 m` depth-clipped MARL rollouts across unseen indoor lighting/glare/carpet/epoxy (`~65 GB` VRAM) → `cosmos_visual_distill.py`.
+- **Physical F1Tenth Fleet — Jetson Orin Track Validation:** Compile `arcpro_m010_agent_150k.onnx` via `trtexec --fp16` on Jetson Orin and run `ros2_policy_node.py` closed-loop on the indoor circuit.
+
