@@ -497,12 +497,37 @@
     });
 
     deck.initialize().then(() => {
+      const isReceiver = /receiver/i.test(window.location.search);
+      const isCurrentSlidePreview = isReceiver && /postMessageEvents=true/i.test(window.location.search);
+      const isUpcomingSlidePreview = isReceiver && !isCurrentSlidePreview;
+      const syncChannel = typeof BroadcastChannel !== "undefined"
+        ? new BroadcastChannel("uni-slides-arcpro-marl-notes")
+        : null;
+      let applyingRemoteState = false;
+      let lastUpcomingBaseKey = "";
+
       const demoVideo = document.getElementById("demo-video");
       const videoMeta = document.getElementById("video-meta");
       const showcaseBtns = Array.from(document.querySelectorAll("[data-showcase='true']"));
       const tabBtns = Array.from(document.querySelectorAll(".vid-link[data-target]"));
       const drawer = document.getElementById("notes-drawer");
       const drawerBody = document.getElementById("notes-drawer-body");
+
+      if (isReceiver && drawer) {
+        drawer.style.display = "none";
+      }
+
+      function stateKey(state) {
+        if (!state) return "";
+        return `${state.indexh ?? 0}/${state.indexv ?? 0}/${state.indexf ?? -1}`;
+      }
+
+      function getCurrentNotesHTML(slideEl) {
+        const slide = slideEl || deck.getCurrentSlide();
+        if (!slide) return "";
+        const aside = slide.querySelector("aside.notes");
+        return aside ? aside.innerHTML.trim() : "";
+      }
 
       showcaseBtns.forEach((btn) => {
         btn.addEventListener("click", (ev) => {
@@ -544,7 +569,7 @@
 
       function syncVideos(slide) {
         document.querySelectorAll(".reveal section video").forEach((v) => {
-          if (slide && slide.contains(v)) {
+          if (!isReceiver && slide && slide.contains(v)) {
             if (v.getAttribute("data-autoplay-muted") === "true") {
               v.muted = true;
               v.play().catch(() => {});
@@ -555,40 +580,161 @@
         });
       }
 
-      function updateNotes() {
-        const slide = deck.getCurrentSlide();
-        const aside = slide ? slide.querySelector("aside.notes") : null;
-        drawerBody.innerHTML = aside ? aside.innerHTML.trim() : "";
+      function updateDrawerNotes(slideEl) {
+        if (!drawerBody || isReceiver) return;
+        drawerBody.innerHTML = getCurrentNotesHTML(slideEl);
       }
 
-      deck.on("slidechanged", (ev) => {
-        syncVideos(ev.currentSlide);
-        updateNotes();
-      });
-
-      document.addEventListener("keydown", (ev) => {
-        if (ev.target && ["INPUT", "TEXTAREA", "SELECT"].includes(ev.target.tagName)) return;
-        const k = ev.key.toLowerCase();
-        if (k === "n") {
-          drawer.classList.toggle("open");
-          updateNotes();
-        } else if (k === "v") {
-          const slide = deck.getCurrentSlide();
-          const vid = slide ? slide.querySelector("video") : null;
-          if (vid) {
-            if (vid.paused) vid.play().catch(() => {});
-            else vid.pause();
+      function pushNotesToSpeakerWindow(slideEl) {
+        if (!isCurrentSlidePreview || !window.parent || window.parent === window.self) return;
+        const state = deck.getState();
+        const notesHTML = getCurrentNotesHTML(slideEl);
+        try {
+          const parentDoc = window.parent.document;
+          const notesContainer = parentDoc.querySelector(".speaker-controls-notes");
+          const notesValue = parentDoc.querySelector(".speaker-controls-notes .value");
+          if (notesContainer && notesValue) {
+            if (notesHTML) {
+              notesContainer.classList.remove("hidden");
+              notesValue.style.whiteSpace = "normal";
+              notesValue.innerHTML = notesHTML;
+            } else {
+              notesContainer.classList.add("hidden");
+              notesValue.innerHTML = "";
+            }
           }
+        } catch (err) {}
+        try {
+          window.parent.postMessage(JSON.stringify({
+            namespace: "reveal-notes",
+            type: "state",
+            notes: notesHTML,
+            markdown: false,
+            whitespace: "normal",
+            state: state
+          }), "*");
+        } catch (err) {}
+      }
+
+      function broadcastCurrentState(slideEl) {
+        if (!syncChannel || applyingRemoteState) return;
+        const state = deck.getState();
+        if (!isReceiver) {
+          syncChannel.postMessage({
+            source: "main",
+            state: state,
+            notes: getCurrentNotesHTML(slideEl)
+          });
+        } else if (isCurrentSlidePreview) {
+          syncChannel.postMessage({
+            source: "preview",
+            state: state,
+            notes: getCurrentNotesHTML(slideEl)
+          });
         }
+      }
+
+      function handleSlideUpdate(slideEl) {
+        const slide = slideEl || deck.getCurrentSlide();
+        syncVideos(slide);
+        updateDrawerNotes(slide);
+        pushNotesToSpeakerWindow(slide);
+        broadcastCurrentState(slide);
+      }
+
+      deck.on("slidechanged", (ev) => handleSlideUpdate(ev.currentSlide));
+      deck.on("slidetransitionend", (ev) => {
+        const slide = ev.currentSlide || deck.getCurrentSlide();
+        updateDrawerNotes(slide);
+        pushNotesToSpeakerWindow(slide);
       });
+      deck.on("fragmentshown", () => handleSlideUpdate(deck.getCurrentSlide()));
+      deck.on("fragmenthidden", () => handleSlideUpdate(deck.getCurrentSlide()));
+
+      if (syncChannel) {
+        syncChannel.addEventListener("message", (event) => {
+          const data = event.data;
+          if (!data) return;
+
+          if (!isReceiver && data.type === "request-state") {
+            syncChannel.postMessage({
+              source: "main",
+              state: deck.getState(),
+              notes: getCurrentNotesHTML(deck.getCurrentSlide())
+            });
+            return;
+          }
+
+          if (!data.state) return;
+
+          if (isCurrentSlidePreview && data.source === "main") {
+            if (stateKey(deck.getState()) !== stateKey(data.state)) {
+              applyingRemoteState = true;
+              deck.setState(data.state);
+              applyingRemoteState = false;
+            }
+            pushNotesToSpeakerWindow(deck.getCurrentSlide());
+          } else if (isUpcomingSlidePreview && (data.source === "main" || data.source === "preview")) {
+            const baseKey = stateKey(data.state);
+            if (baseKey !== lastUpcomingBaseKey) {
+              lastUpcomingBaseKey = baseKey;
+              applyingRemoteState = true;
+              deck.setState(data.state);
+              deck.next();
+              applyingRemoteState = false;
+            }
+          } else if (!isReceiver && data.source === "preview") {
+            if (stateKey(deck.getState()) !== stateKey(data.state)) {
+              applyingRemoteState = true;
+              deck.setState(data.state);
+              applyingRemoteState = false;
+            }
+            const slide = deck.getCurrentSlide();
+            syncVideos(slide);
+            updateDrawerNotes(slide);
+          }
+        });
+      }
+
+      if (!isReceiver) {
+        deck.addKeyBinding(
+          { keyCode: 78, key: "N", description: "Toggle inline speaker notes" },
+          () => {
+            if (!drawer) return;
+            drawer.classList.toggle("open");
+            updateDrawerNotes(deck.getCurrentSlide());
+          }
+        );
+
+        deck.addKeyBinding(
+          { keyCode: 86, key: "V", description: "Play / pause slide video" },
+          () => {
+            const slide = deck.getCurrentSlide();
+            const vid = slide ? slide.querySelector("video") : null;
+            if (vid) {
+              if (vid.paused) vid.play().catch(() => {});
+              else vid.pause();
+            }
+          }
+        );
+      }
 
       const fills = Array.from(document.querySelectorAll(".frame-progress-fill"));
       fills.forEach((el, idx) => {
         el.style.width = `${(((idx + 1) / Math.max(1, fills.length)) * 100).toFixed(2)}%`;
       });
 
-      syncVideos(deck.getCurrentSlide());
-      updateNotes();
+      const initialSlide = deck.getCurrentSlide();
+      syncVideos(initialSlide);
+      updateDrawerNotes(initialSlide);
+      pushNotesToSpeakerWindow(initialSlide);
+
+      if (syncChannel && isReceiver) {
+        syncChannel.postMessage({
+          source: isCurrentSlidePreview ? "preview-ready" : "upcoming-ready",
+          type: "request-state"
+        });
+      }
     });
   </script>
 </body>
