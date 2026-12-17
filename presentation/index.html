@@ -6,538 +6,385 @@
   <title>ARCPro — Camera-Only Multi-Agent Autonomous Driving</title>
   <link rel="stylesheet" href="assets/reveal/reset.css" />
   <link rel="stylesheet" href="assets/reveal/reveal.css" />
-  <link rel="stylesheet" href="assets/minimal.css" />
+  <link rel="stylesheet" href="assets/metropolis.css" />
 </head>
 <body>
   <div class="reveal">
     <div class="slides">
 
       <!-- ============================================================
-           SLIDE 1: TITLE + LOOPING ONBOARD CONVOY PREVIEW
+           FRAME 1: TITLE PAGE (\maketitle — matze/mtheme Metropolis)
            ============================================================ -->
-      <section class="slide-title">
-        <div class="title-top">
-          <span><span class="dot"></span>ARCPro &bull; Decentralized Multi-Robot Autonomy</span>
-          <span>Isaac Sim &bull; F1Tenth 1:10 Fleet</span>
-        </div>
-
-        <div class="title-split">
-          <div>
-            <div class="title-accent"></div>
-            <h1>Camera-Only Multi-Agent Autonomous Driving</h1>
-            <ul class="hero-bullets">
-              <li><strong>One shared 21k-param policy</strong> drives 3 F1Tenth cars with zero GPS, HD maps, or V2V radio</li>
-              <li><strong>48 live cameras (16&times;3)</strong> trained on a single 12 GB RTX 3060 in both USD and NuRec 3DGS</li>
-              <li><strong>Indoor-hardened &amp; Jetson-ready:</strong> 0% ceiling collapse, 44.8 MB ONNX, 0.000 parity &amp; mirror error</li>
-            </ul>
-          </div>
-
-          <div class="hero-video-wrap">
-            <div class="video-frame">
-              <video autoplay muted loop playsinline controls preload="metadata" data-autoplay-muted="true">
-                <source src="clips/convoy_pip.mp4" type="video/mp4" />
-              </video>
-            </div>
-            <div class="hero-video-caption">
-              <span>Live 3-Car Convoy + Onboard RGB &amp; 32-Bin Depth PiP</span>
-              <span>7.2&times; real-time</span>
-            </div>
-          </div>
-        </div>
-
-        <div class="kpi-strip">
-          <div class="kpi-item">
-            <span class="kpi-val accent">21k</span>
-            <span class="kpi-lbl">Shared policy params<br />Zero GPS or V2V comms</span>
-          </div>
-          <div class="kpi-item">
-            <span class="kpi-val">48</span>
-            <span class="kpi-lbl">Live cameras (16&times;3)<br />5.8&ndash;6.7 GB VRAM, +0 MB drift</span>
-          </div>
-          <div class="kpi-item">
-            <span class="kpi-val accent">100%</span>
-            <span class="kpi-lbl">Stage 3 V2I 4-way (48/48, 0 OBB)<br />100% 2.5 m hills (24/24)</span>
-          </div>
-          <div class="kpi-item">
-            <span class="kpi-val">0.0%</span>
-            <span class="kpi-lbl">Indoor ceiling collapse<br />44.8 MB Jetson ONNX (0.0 err)</span>
-          </div>
+      <section class="title-slide">
+        <div class="title-block">
+          <h1>Camera-Only Multi-Agent Autonomous Driving</h1>
+          <p class="subtitle">Decentralized F1Tenth Fleet in Isaac Sim</p>
+          <hr class="title-separator" />
+          <p class="title-author">Arika Khor</p>
+          <p class="title-date">December 2026</p>
+          <p class="title-institute">AIROU Lab, University of Oklahoma</p>
         </div>
 
         <aside class="notes">
-          We trained a shared 21k-parameter camera-and-depth policy across 48 parallel cameras on a
-          single 12 GB RTX 3060 — achieving 100% on 3-car V2I 4-way crossings and 2.5 m 3D hills with
-          zero collisions, adapting live inside NVIDIA NuRec 3D Gaussian Splatting, hardening against
-          indoor ceilings and carpet, and exporting a bit-exact 44.8 MB ONNX policy for Jetson Orin.
+          Decentralized 3-car F1Tenth fleet trained with 48 parallel cameras on a single 12 GB RTX 3060,
+          using only onboard RGB and a 32-bin slope-filtered depth corridor — zero GPS or V2V radio.
         </aside>
       </section>
 
       <!-- ============================================================
-           SLIDE 2: FULL INTERACTIVE LIVE FLEET VIDEO SHOWCASE
+           FRAME 2: FLEET ROLLOUTS IN ISAAC SIM (INTERACTIVE VIDEO)
            ============================================================ -->
       <section id="slide-video">
-        <div class="slide-hdr">
-          <div class="slide-hdr-left">
-            <span class="kicker">01 / Live Simulation</span>
-            <h2>Decentralized 3-Car MARL Fleet in Isaac Sim</h2>
-          </div>
-          <span class="hdr-tag">720p H.264 &bull; Zero-Reset Rollouts</span>
-        </div>
+        <div class="frametitle">Fleet Rollouts in Isaac Sim</div>
+        <div class="frame-progress"><div class="frame-progress-fill" style="width: 12.5%;"></div></div>
 
-        <div class="slide-body">
-          <div class="video-layout">
-            <div class="video-col">
-              <div class="video-frame">
-                <video id="demo-video"
-                       controls
-                       playsinline
-                       preload="metadata"
-                       poster="assets/showcase_poster.jpg">
+        <div class="frame-body">
+          <div class="showcase-grid">
+            <div class="col-media">
+              <div class="vid-box">
+                <video id="demo-video" controls playsinline preload="metadata" poster="assets/showcase_poster.jpg">
                   <source src="arcpro_marl_showcase.mp4" type="video/mp4" />
                 </video>
               </div>
-
-              <div class="reel-bar">
-                <div class="reel-pills">
-                  <button type="button" class="reel-btn active"
-                          data-src="arcpro_marl_showcase.mp4"
-                          data-meta="25.0s montage • 183s sim (6.0x–9.6x) • 5 scenarios">
-                    5-Scenario Showcase
-                  </button>
-                  <button type="button" class="reel-btn"
-                          data-src="arcpro_marl_full_lap.mp4"
-                          data-meta="25.0s • 120s sim (6,000 steps @ 4.8x) • V2I Active">
-                    Full Lap Convoy
-                  </button>
-                  <button type="button" class="reel-btn"
-                          data-src="arcpro_marl_grand_loop.mp4"
-                          data-meta="25.0s • 390s sim (19,500 steps @ 15.6x) • 3D Loop">
-                    Grand Loop 3D
-                  </button>
+              <div class="vid-nav">
+                <div class="vid-links">
+                  <button type="button" class="vid-link active" data-showcase="true" data-src="arcpro_marl_showcase.mp4" data-meta="25s montage • 183s sim">5-Scenario Showcase</button>
+                  <button type="button" class="vid-link" data-showcase="true" data-src="arcpro_marl_full_lap.mp4" data-meta="25s • 6,000 steps @ 4.8x">Full Lap</button>
+                  <button type="button" class="vid-link" data-showcase="true" data-src="arcpro_marl_grand_loop.mp4" data-meta="25s • 19,500 steps @ 15.6x">Grand Loop 3D</button>
                 </div>
-                <span id="video-meta" class="video-meta">25.0s montage &bull; 183s sim (6.0&times;&ndash;9.6&times;)</span>
+                <span id="video-meta" class="vid-caption">25s montage &bull; 183s sim</span>
               </div>
             </div>
 
-            <div class="clip-list">
-              <span class="clip-list-hdr">Individual Scenarios (Click to Play)</span>
-
-              <button type="button" class="clip-item"
-                      data-src="clips/convoy_pip.mp4"
-                      data-meta="Clip 1/5 • 36s sim @ 7.2x → 5.0s • V2I Active">
-                <div class="clip-item-top">
-                  <span class="clip-name">1. 3-Car Convoy + PiP</span>
-                  <span class="clip-speed">7.2&times;</span>
-                </div>
-                <p class="clip-desc">Live onboard RGB &amp; 32-bin depth overlay.</p>
-              </button>
-
-              <button type="button" class="clip-item"
-                      data-src="clips/v2i_four_way.mp4"
-                      data-meta="Clip 2/5 • 36s sim @ 6.0x → 6.0s • V2I Active">
-                <div class="clip-item-top">
-                  <span class="clip-name">2. V2I 4-Way Crossing</span>
-                  <span class="clip-speed">6.0&times;</span>
-                </div>
-                <p class="clip-desc">Stop-bar braking and sequential turn-taking.</p>
-              </button>
-
-              <button type="button" class="clip-item"
-                      data-src="clips/visual_yield.mp4"
-                      data-meta="Clip 3/5 • 32s sim @ 6.0x → 5.4s • Vision Only">
-                <div class="clip-item-top">
-                  <span class="clip-name">3. Vision-Only Yielding</span>
-                  <span class="clip-speed">6.0&times;</span>
-                </div>
-                <p class="clip-desc">Signals off — camera &amp; depth negotiation.</p>
-              </button>
-
-              <button type="button" class="clip-item"
-                      data-src="clips/platoon_queue.mp4"
-                      data-meta="Clip 4/5 • 31s sim @ 6.6x → 4.7s • V2I Active">
-                <div class="clip-item-top">
-                  <span class="clip-name">4. Adaptive Platoon Queue</span>
-                  <span class="clip-speed">6.6&times;</span>
-                </div>
-                <p class="clip-desc">32-bin depth headway without V2V radio.</p>
-              </button>
-
-              <button type="button" class="clip-item"
-                      data-src="clips/hill_3d.mp4"
-                      data-meta="Clip 5/5 • 48s sim @ 9.6x → 5.0s • V2I Active">
-                <div class="clip-item-top">
-                  <span class="clip-name">5. 3D Hill + Oncoming</span>
-                  <span class="clip-speed">9.6&times;</span>
-                </div>
-                <p class="clip-desc">&plusmn;26.7&deg; (2.5 m) climb &amp; crest pass.</p>
-              </button>
+            <div class="clip-index">
+              <div class="clip-index-hdr">Individual Scenarios</div>
+              <button type="button" class="clip-btn" data-showcase="true" data-src="clips/convoy_pip.mp4" data-meta="Convoy + Onboard PiP • 7.2x"><span>1. Convoy + PiP</span><span class="spd">7.2&times;</span></button>
+              <button type="button" class="clip-btn" data-showcase="true" data-src="clips/v2i_four_way.mp4" data-meta="V2I 4-Way Crossing • 6.0x"><span>2. V2I 4-Way</span><span class="spd">6.0&times;</span></button>
+              <button type="button" class="clip-btn" data-showcase="true" data-src="clips/visual_yield.mp4" data-meta="Vision-Only Yield • 6.0x"><span>3. Vision Yield</span><span class="spd">6.0&times;</span></button>
+              <button type="button" class="clip-btn" data-showcase="true" data-src="clips/platoon_queue.mp4" data-meta="Platoon Queue • 6.6x"><span>4. Platoon Queue</span><span class="spd">6.6&times;</span></button>
+              <button type="button" class="clip-btn" data-showcase="true" data-src="clips/hill_3d.mp4" data-meta="3D Hill + Oncoming • 9.6x"><span>5. 3D Hill Pass</span><span class="spd">9.6&times;</span></button>
             </div>
           </div>
-        </div>
 
-        <div class="slide-ftr">
-          <span>ARCPro &bull; Press <code>V</code> to play / pause active video</span>
-        </div>
-
-        <aside class="notes">
-          Over three minutes of zero-reset multi-car physics rollouts compressed into 25 seconds across
-          five traffic scenarios, with full-lap and grand-loop 3D reels selectable below.
-        </aside>
-      </section>
-
-      <!-- ============================================================
-           SLIDE 3: SYSTEM ARCHITECTURE (FIG 1)
-           ============================================================ -->
-      <section>
-        <div class="slide-hdr">
-          <div class="slide-hdr-left">
-            <span class="kicker">02 / Architecture</span>
-            <h2>Shared Mirror-Symmetric Policy &amp; Training-Only Critic</h2>
-          </div>
-          <span class="hdr-tag">Asymmetric CTDE &bull; 21k Core Params</span>
-        </div>
-
-        <div class="slide-body">
-          <div class="fig-stage tall">
-            <img src="figures/fig1_system_architecture.png"
-                 alt="Decentralized camera-only multi-robot control architecture diagram" />
-          </div>
-
-          <ul class="bullet-strip">
-            <li class="b-blue"><strong>Onboard sensors only:</strong> 32 RGB Spatial Softmax keypoints (115&deg;) + slope-filtered 32-bin depth (&plusmn;42&deg;)</li>
-            <li><strong>Exact symmetry:</strong> Scene + horizontal mirror fusion enforces <strong>0.000 L/R steering bias</strong></li>
-            <li class="b-indigo"><strong>Training-only coach:</strong> Privileged headway, TTC &amp; at-fault collision credit vanish at deployment</li>
+          <ul class="beamer-list row-3">
+            <li>21k shared policy parameters</li>
+            <li>Zero GPS or V2V radio</li>
+            <li>48 cameras, single RTX 3060</li>
           </ul>
         </div>
 
-        <div class="slide-ftr">
-          <span>ARCPro &bull; Camera-Only Asymmetric MARL</span>
+        <div class="footline">
+          <span>ARCPro — Camera-Only MARL</span>
+          <span>1 / 8</span>
         </div>
 
         <aside class="notes">
-          Each car runs the exact same 21k-parameter mirror-symmetric policy using only onboard camera,
-          32-bin depth, wheel speed, and turn intent. Privileged traffic kinematics and at-fault
-          collision credit exist strictly inside the training-only Critic.
+          Zero-reset 3-car Isaac Sim rollouts sharing one 21k-parameter onboard policy across
+          intersections, platoons, and the 2.5 m 3D hill. Press V to play or pause.
         </aside>
       </section>
 
       <!-- ============================================================
-           SLIDE 4: MILESTONE PROGRESSION (FIG 2 UPDATED M005 -> M010)
+           FRAME 3: SYSTEM ARCHITECTURE (FIG 1 METROPOLIS)
            ============================================================ -->
       <section>
-        <div class="slide-hdr">
-          <div class="slide-hdr-left">
-            <span class="kicker">03 / Progression</span>
-            <h2>Milestone Capability Ladder: M005 &rarr; M010</h2>
-          </div>
-          <span class="hdr-tag">Headless Physics &amp; CPU Contract Gates</span>
-        </div>
+        <div class="frametitle">System Architecture</div>
+        <div class="frame-progress"><div class="frame-progress-fill" style="width: 25%;"></div></div>
 
-        <div class="slide-body">
-          <div class="fig-stage tall">
-            <img src="figures/fig2_milestone_progression.png"
-                 alt="5-stage capability ladder from M005 single-car laps through M010 indoor sim-to-real and Jetson ONNX" />
+        <div class="frame-body">
+          <div class="fig-full">
+            <img src="figures/fig1_metropolis.png" alt="Decentralized camera-only actor and centralized training-only critic" />
           </div>
 
-          <ul class="bullet-strip">
-            <li class="b-indigo"><strong>Staged skill transfer:</strong> 33-lap vision base &rarr; 24-route signals &rarr; 0/72 depth traffic &rarr; 100% V2I MARL</li>
-            <li><strong>Single-GPU scale:</strong> 16&times;3 = 48 live cameras inside <strong>5.8&ndash;6.7 GB VRAM</strong> (+0 MB drift)</li>
-            <li class="b-blue"><strong>Sim-to-real ready:</strong> 7.5&times; NuRec 3DGS adaptation, 0% indoor collapse &amp; 44.8 MB ONNX</li>
+          <ul class="beamer-list row-3">
+            <li>RGB keypoints + 32-bin depth</li>
+            <li>Exact left-right mirror symmetry</li>
+            <li>Privileged critic removed at deploy</li>
           </ul>
         </div>
 
-        <div class="slide-ftr">
-          <span>ARCPro &bull; Camera-Only Asymmetric MARL</span>
+        <div class="footline">
+          <span>ARCPro — Camera-Only MARL</span>
+          <span>2 / 8</span>
         </div>
 
         <aside class="notes">
-          Every milestone passed automated headless physics and pure-CPU equivariance gates before
-          advancing — progressing from 33 zero-reset single-car laps to 100% 3-car V2I crossings,
-          native 3DGS adaptation, and zero-error Jetson ONNX export.
+          Frozen ResNet-18 Spatial Softmax produces 32 RGB keypoints paired with a 32-bin slope-filtered
+          depth scan. Exact mirror fusion enforces 0.000 L/R bias; the 24D Critic trains only in sim.
         </aside>
       </section>
 
       <!-- ============================================================
-           SLIDE 5: SAFETY & 3D TERRAIN (VIDEO + FIG 4 COMPACT)
+           FRAME 4: SAFETY AND 3D TERRAIN (VIDEO + FIG 4 METROPOLIS)
            ============================================================ -->
       <section>
-        <div class="slide-hdr">
-          <div class="slide-hdr-left">
-            <span class="kicker">04 / Safety &amp; 3D Terrain</span>
-            <h2>Zero Car-Following Crashes &amp; 100% Steep 3D Hills</h2>
-          </div>
-          <span class="hdr-tag">Slope-Filtered 32-Bin Depth &bull; &plusmn;26.7&deg; Grade</span>
-        </div>
+        <div class="frametitle">Safety and 3D Terrain</div>
+        <div class="frame-progress"><div class="frame-progress-fill" style="width: 37.5%;"></div></div>
 
-        <div class="slide-body">
-          <div class="media-graph-split">
-            <div class="video-pane">
-              <div class="video-frame">
+        <div class="frame-body">
+          <div class="cols-2">
+            <div class="col-media">
+              <div class="vid-box">
                 <video id="vid-safety" autoplay muted loop controls playsinline preload="metadata" data-autoplay-muted="true">
                   <source src="clips/hill_3d.mp4" type="video/mp4" />
                 </video>
               </div>
-              <div class="vid-tabs">
-                <div class="vid-tab-group">
-                  <button type="button" class="vid-tab active" data-target="vid-safety" data-src="clips/hill_3d.mp4" data-meta="2.5 m 3D Hill + Oncoming • 9.6x">3D Hill Climb</button>
-                  <button type="button" class="vid-tab" data-target="vid-safety" data-src="clips/platoon_queue.mp4" data-meta="3-Car Adaptive Platoon • 6.6x">3-Car Platoon</button>
+              <div class="vid-nav">
+                <div class="vid-links">
+                  <button type="button" class="vid-link active" data-target="vid-safety" data-src="clips/hill_3d.mp4" data-meta="2.5 m hill • 9.6x">3D Hill</button>
+                  <button type="button" class="vid-link" data-target="vid-safety" data-src="clips/platoon_queue.mp4" data-meta="3-car queue • 6.6x">Platoon Queue</button>
                 </div>
-                <span class="video-meta" data-meta-for="vid-safety">2.5 m 3D Hill + Oncoming &bull; 9.6&times;</span>
+                <span class="vid-caption" data-meta-for="vid-safety">2.5 m hill &bull; 9.6&times;</span>
               </div>
-              <ul class="compact-bullets">
-                <li class="b-red"><strong>Collisions drop 9 &rarr; 5 &rarr; 0:</strong> 100% (24/24) dynamic car-following at 375k steps</li>
-                <li><strong>Slope-aware depth filter:</strong> Rejects &plusmn;26.7&deg; asphalt ramps — <strong>100% hills, 0 false stops</strong></li>
-                <li class="b-blue"><strong>Zero V2V radio:</strong> 32-bin forward range scan regulates tight 3-car queues &amp; crest passes</li>
+              <ul class="beamer-list col">
+                <li>Car-following crashes: <span class="alert">9 &rarr; 0</span></li>
+                <li>100% pass on 26.7&deg; hills</li>
+                <li>Zero false ramp stops</li>
               </ul>
             </div>
 
-            <div class="graph-pane">
-              <img src="figures/fig4_safety_compact.png"
-                   alt="Car-following collisions dropping to zero and 3D hill traversal climbing from 75% to 100%" />
+            <div class="col-graph">
+              <img src="figures/fig4_metropolis.png" alt="M007 car-following collisions dropping to zero and 3D hill pass rates reaching 100%" />
             </div>
           </div>
         </div>
 
-        <div class="slide-ftr">
-          <span>ARCPro &bull; Headless Physics Audits &nbsp;&bull;&nbsp; Press <code>V</code> to play / pause</span>
+        <div class="footline">
+          <span>ARCPro — Camera-Only MARL</span>
+          <span>3 / 8</span>
         </div>
 
         <aside class="notes">
-          Left: live 3-car rollouts on the 2.5-meter hill and adaptive platoon queue. Right: M007
-          car-following collisions fall from 9 to 0 (24/24 pass) and slope-filtered depth pushes
-          26.7-degree hill success from 75% to 100% with zero false stops.
+          M007 dynamic car-following drops from 9 crashes to 0 (24/24 pass). The vertical surface-slope
+          depth filter rejects 26.7-degree asphalt ramps while keeping cars visible — 100% hill pass.
         </aside>
       </section>
 
       <!-- ============================================================
-           SLIDE 6: V2I VS VISION-ONLY (VIDEO + UPDATED STAGE 3 FIG 5)
+           FRAME 5: V2I VS. VISION-ONLY YIELDING (VIDEO + FIG 5)
            ============================================================ -->
       <section>
-        <div class="slide-hdr">
-          <div class="slide-hdr-left">
-            <span class="kicker">05 / Intersection Ablation</span>
-            <h2>Stage 3 Breakthrough: 100% V2I &amp; 2&times; Vision-Only Yielding</h2>
-          </div>
-          <span class="hdr-tag">Calibrated 16&times;3 Bake-Off &bull; Shield-OFF</span>
-        </div>
+        <div class="frametitle">V2I vs. Vision-Only Yielding</div>
+        <div class="frame-progress"><div class="frame-progress-fill" style="width: 50%;"></div></div>
 
-        <div class="slide-body">
-          <div class="media-graph-split">
-            <div class="video-pane">
-              <div class="video-frame">
+        <div class="frame-body">
+          <div class="cols-2">
+            <div class="col-media">
+              <div class="vid-box">
                 <video id="vid-v2i" autoplay muted loop controls playsinline preload="metadata" data-autoplay-muted="true">
                   <source src="clips/v2i_four_way.mp4" type="video/mp4" />
                 </video>
               </div>
-              <div class="vid-tabs">
-                <div class="vid-tab-group">
-                  <button type="button" class="vid-tab active" data-target="vid-v2i" data-src="clips/v2i_four_way.mp4" data-meta="V2I 4-Way Crossing • 6.0x">V2I 4-Way</button>
-                  <button type="button" class="vid-tab" data-target="vid-v2i" data-src="clips/visual_yield.mp4" data-meta="Vision-Only (Signals OFF) • 6.0x">Vision-Only</button>
+              <div class="vid-nav">
+                <div class="vid-links">
+                  <button type="button" class="vid-link active" data-target="vid-v2i" data-src="clips/v2i_four_way.mp4" data-meta="V2I active • 6.0x">V2I 4-Way</button>
+                  <button type="button" class="vid-link" data-target="vid-v2i" data-src="clips/visual_yield.mp4" data-meta="Signals off • 6.0x">Vision-Only</button>
                 </div>
-                <span class="video-meta" data-meta-for="vid-v2i">V2I 4-Way Crossing &bull; 6.0&times;</span>
+                <span class="vid-caption" data-meta-for="vid-v2i">V2I active &bull; 6.0&times;</span>
               </div>
-              <ul class="compact-bullets">
-                <li><strong>100% V2I 4-way (48/48, 0 OBB):</strong> Stage 3 champion (<code>1375k</code>) + 100% hills (24/24)</li>
-                <li class="b-blue"><strong>2&times; pure-vision gain:</strong> Signal-free yielding jumps <strong>22.9% &rarr; 45.8%</strong> (22/48, <code>1275k</code>)</li>
-                <li class="b-orange"><strong>Physical FOV limit:</strong> Crossing traffic enters outside front &plusmn;57.5&deg; RGB / &plusmn;42&deg; depth cone</li>
+              <ul class="beamer-list col">
+                <li><span class="alert">100%</span> V2I crossings (48/48)</li>
+                <li>Vision-only doubled: 22.9% &rarr; 45.8%</li>
+                <li>Front &plusmn;57.5&deg; FOV blind spot</li>
               </ul>
             </div>
 
-            <div class="graph-pane">
-              <img src="figures/fig5_v2i_vs_vision_only.png"
-                   alt="Calibrated 16x3 bake-off showing Stage 3 reaching 100% V2I and 45.8% Vision-Only" />
+            <div class="col-graph">
+              <img src="figures/fig5_metropolis.png" alt="Calibrated 16x3 bake-off showing Stage 3 hitting 100% V2I and 45.8% Vision-Only" />
             </div>
           </div>
         </div>
 
-        <div class="slide-ftr">
-          <span>ARCPro &bull; Calibrated 16&times;3 Bake-Off &nbsp;&bull;&nbsp; Press <code>V</code> to play / pause</span>
+        <div class="footline">
+          <span>ARCPro — Camera-Only MARL</span>
+          <span>4 / 8</span>
         </div>
 
         <aside class="notes">
-          Stage 3 odd-parity training pushed V2I 4-way crossings to 100% (48/48, zero collisions) at
-          1375k while doubling pure-camera signal-free yielding from 22.9% to 45.8% at 1275k.
+          Calibrated 16x3 Shield-OFF bake-off: Stage 3 1375k hits 100% (48/48, 0 OBB) V2I crossings,
+          while 1275k doubles pure vision-only yielding to 45.8% (22/48, 6 OBB).
         </aside>
       </section>
 
       <!-- ============================================================
-           SLIDE 7: LEARNING DYNAMICS & SYMMETRY (UPDATED FIG 3)
+           FRAME 6: TRAINING CURVES AND SYMMETRY (FIG 3 METROPOLIS)
            ============================================================ -->
       <section>
-        <div class="slide-hdr">
-          <div class="slide-hdr-left">
-            <span class="kicker">06 / Learning Dynamics</span>
-            <h2>Fleet Survival &amp; Exact Mirror Symmetry Across 312 Checkpoints</h2>
-          </div>
-          <span class="hdr-tag">Endurance &bull; Live M010 Hi-Fi &bull; Equivariance</span>
-        </div>
+        <div class="frametitle">Training Curves and Symmetry</div>
+        <div class="frame-progress"><div class="frame-progress-fill" style="width: 62.5%;"></div></div>
 
-        <div class="slide-body">
-          <div class="fig-stage tall">
-            <img src="figures/fig3_training_curves.png"
-                 alt="Training curves for M007, M008 S1/S2, live M010 High-Fidelity, M005 33-lap endurance, and 312-checkpoint symmetry" />
+        <div class="frame-body">
+          <div class="fig-full">
+            <img src="figures/fig3_metropolis.png" alt="Multi-agent survival curves, M005 33-lap endurance, and 312-checkpoint mirror symmetry audit" />
           </div>
 
-          <ul class="bullet-strip">
-            <li class="b-indigo"><strong>33-lap base &rarr; live M010 Hi-Fi:</strong> Active <code>--high_fidelity</code> run (RTX 8 spp) steady past <strong>273k steps</strong></li>
-            <li><strong>Zero steering drift:</strong> All <strong>232+ equivariant checkpoints</strong> hold exact <strong>0.000 L/R error</strong></li>
-            <li class="b-red"><strong>Architectural turning point:</strong> Eliminated persistent left-drift bias seen across 80 legacy runs</li>
+          <ul class="beamer-list row-3">
+            <li>33 consecutive zero-reset laps</li>
+            <li>0.000 error across 232 checkpoints</li>
+            <li>High-fidelity run past 281k steps</li>
           </ul>
         </div>
 
-        <div class="slide-ftr">
-          <span>ARCPro &bull; TensorBoard &amp; Checkpoint Probe Forensics</span>
+        <div class="footline">
+          <span>ARCPro — Camera-Only MARL</span>
+          <span>5 / 8</span>
         </div>
 
         <aside class="notes">
-          Across 312 probed checkpoints, 80 legacy policies suffered left-drift bias while every single
-          equivariant checkpoint from M005 through live M010 high-fidelity maintains exact 0.000
-          left-right mirror symmetry error.
+          Across 312 probed checkpoints, 80 legacy policies drifted left while all 232 equivariant
+          checkpoints hold exact 0.000 left-right error through the live M010 high-fidelity run.
         </aside>
       </section>
 
       <!-- ============================================================
-           SLIDE 8: NUREC 3DGS DIGITAL TWIN & KL-ANCHORED RL (NEW FIG 6)
+           FRAME 7: NUREC 3DGS DIGITAL TWIN (FIG 6 METROPOLIS)
            ============================================================ -->
       <section>
-        <div class="slide-hdr">
-          <div class="slide-hdr-left">
-            <span class="kicker">07 / Neural 3DGS Twin (M009)</span>
-            <h2>Native RTX NuRec 3DGS Rendering &amp; 7.5&times; KL-RL Adaptation</h2>
-          </div>
-          <span class="hdr-tag">libnrend.so &bull; 48 Live 3DGS Cams &bull; 6.45 GB VRAM</span>
-        </div>
+        <div class="frametitle">NuRec 3DGS Digital Twin</div>
+        <div class="frame-progress"><div class="frame-progress-fill" style="width: 75%;"></div></div>
 
-        <div class="slide-body">
-          <div class="fig-stage tall">
-            <img src="figures/fig6_nurec_adaptation.png"
-                 alt="M009 native RTX NuRec 3DGS 7.5x reward jump and zero-shot vs KL-anchored progress audit" />
+        <div class="frame-body">
+          <div class="fig-full">
+            <img src="figures/fig6_metropolis.png" alt="M009 native RTX NuRec 3DGS KL-anchored RL reward jump and progress gains" />
           </div>
 
-          <ul class="bullet-strip">
-            <li><strong>48 live 3DGS cameras on RTX 3060:</strong> Official 3DGRUT <code>.usdz</code> runs in <strong>6.45 GB VRAM (+0 MB drift)</strong></li>
-            <li class="b-blue"><strong>Fast sim-to-splat adaptation:</strong> KL-anchored RL jumps reward <strong>7.5&times; (116 &rarr; 867)</strong> &amp; P1 max <strong>2.7&times;</strong> in 36 min</li>
-            <li class="b-indigo"><strong>Real-scan ready:</strong> Auto SH-3 specular retention, RANSAC <code>--mode auto_level</code> &amp; flat <code>Z=0</code> proxy built</li>
+          <ul class="beamer-list row-3">
+            <li>48 live 3DGS cameras</li>
+            <li><span class="alert">7.5&times;</span> reward via KL-anchored RL</li>
+            <li>SH-3 and auto-level floor ready</li>
           </ul>
         </div>
 
-        <div class="slide-ftr">
-          <span>ARCPro &bull; Milestone M009 Omniverse NuRec 3DGS</span>
+        <div class="footline">
+          <span>ARCPro — Camera-Only MARL</span>
+          <span>6 / 8</span>
         </div>
 
         <aside class="notes">
-          Zero-shot transfer from USD to 3D Gaussian Splatting stalls around 1.2 m due to smooth splat
-          texture shift, but 36.5 minutes of KL-anchored RL inside native Isaac Sim NuRec delivers a
-          7.5x reward jump and +71% hill distance while holding 0.000 mirror error in 6.45 GB VRAM.
+          Native Isaac Sim libnrend.so runs 48 live 3DGS cameras in 6.45 GB VRAM with zero drift.
+          36.5 minutes of KL-anchored RL improves reward 7.5x and P1 max distance 2.7x.
         </aside>
       </section>
 
       <!-- ============================================================
-           SLIDE 9: INDOOR SIM-TO-REAL & COSMOS (NEW VIDEO + NEW FIG 7)
+           FRAME 8: INDOOR SIM-TO-REAL HARDENING (VIDEO + FIG 7)
            ============================================================ -->
       <section>
-        <div class="slide-hdr">
-          <div class="slide-hdr-left">
-            <span class="kicker">08 / Indoor Sim-to-Real (M010)</span>
-            <h2>Eliminating Ceiling Collapse &amp; Long-Horizon Braking Drift</h2>
-          </div>
-          <span class="hdr-tag">Indoor DR &bull; 10 m Clipped Depth &bull; KL Anchor (0.015)</span>
-        </div>
+        <div class="frametitle">Indoor Sim-to-Real Hardening</div>
+        <div class="frame-progress"><div class="frame-progress-fill" style="width: 87.5%;"></div></div>
 
-        <div class="slide-body">
-          <div class="media-graph-split quad-left">
-            <div class="video-pane">
-              <div class="quad-frame">
+        <div class="frame-body">
+          <div class="cols-2 quad-left">
+            <div class="col-media">
+              <div class="vid-box quad">
                 <video id="vid-sim2real" autoplay muted loop controls playsinline preload="metadata" poster="assets/sim2real_poster.jpg" data-autoplay-muted="true">
                   <source src="clips/sim2real_multimodal.mp4" type="video/mp4" />
                 </video>
               </div>
-              <ul class="compact-bullets">
-                <li><strong>Ceiling collapse cut 56.2% &rarr; 0.0%:</strong> Indoor DR + masked map slots (<code>s7 &amp; s10 = 0.00</code>)</li>
-                <li class="b-red"><strong>KL anchor fixes drift:</strong> Holds depth braking at <strong>&minus;1.11 at 250k</strong> (vs &minus;0.105 unanchored)</li>
-                <li class="b-orange"><strong>Cosmos 10 m depth fix:</strong> Eliminates IsaacLab&rsquo;s 1.5 m uint8 zebra-stripe wrap</li>
+              <ul class="beamer-list col">
+                <li>Ceiling collapse: <span class="alert">56.2% &rarr; 0.0%</span></li>
+                <li>KL anchor prevents depth drift</li>
+                <li>Fixed 10 m depth clipping</li>
               </ul>
             </div>
 
-            <div class="graph-pane">
-              <img src="figures/fig7_indoor_hardening.png"
-                   alt="KL-anchored high-fidelity MARL preserving depth braking vs unanchored erosion, plus before/after indoor hardening bars" />
+            <div class="col-graph">
+              <img src="figures/fig7_metropolis.png" alt="KL anchor preventing long-horizon depth braking drift and indoor hardening audit bars" />
             </div>
           </div>
         </div>
 
-        <div class="slide-ftr">
-          <span>ARCPro &bull; M010 Indoor DR &amp; Cosmos Multimodal &nbsp;&bull;&nbsp; Press <code>V</code> to play / pause</span>
+        <div class="footline">
+          <span>ARCPro — Camera-Only MARL</span>
+          <span>7 / 8</span>
         </div>
 
         <aside class="notes">
-          Left: synchronized 2x2 real MARL onboard stream showing Raw USD, Indoor Ceiling + Carpet DR,
-          the 1.5 m zebra-stripe depth bug vs our fixed 10 m clipped depth, and Cosmos segmentation.
-          Right: KL-anchored high-fidelity training preserves strong depth braking through 250k steps
-          while cutting indoor ceiling collapse from 56.2% to 0.0% and doubling turn authority.
+          Indoor DR plus masking map telemetry slots 7 and 10 cuts indoor ceiling collapse from 56.2%
+          to 0.0%. KL anchoring (0.015) keeps depth braking at -1.11 through 250k steps.
         </aside>
       </section>
 
       <!-- ============================================================
-           SLIDE 10: JETSON DEPLOYMENT & CLOSURE (VIDEO + NEW FIG 8)
+           FRAME 9: DEPLOYMENT AND NEXT STEPS (VIDEO + BOOKTABS TABLE)
            ============================================================ -->
       <section>
-        <div class="slide-hdr">
-          <div class="slide-hdr-left">
-            <span class="kicker">09 / Deployment &amp; Next Steps</span>
-            <h2>Jetson Orin ONNX Stack &amp; Physical Track Closure</h2>
-          </div>
-          <span class="hdr-tag">44.8 MB Opset-17 &bull; 50 Hz ROS 2 &bull; Live 8M Bake</span>
-        </div>
+        <div class="frametitle">Deployment and Next Steps</div>
+        <div class="frame-progress"><div class="frame-progress-fill" style="width: 100%;"></div></div>
 
-        <div class="slide-body">
-          <div class="media-graph-split">
-            <div class="video-pane">
-              <div class="video-frame">
+        <div class="frame-body">
+          <div class="cols-2">
+            <div class="col-media">
+              <div class="vid-box">
                 <video id="vid-deploy" autoplay muted loop controls playsinline preload="metadata" data-autoplay-muted="true">
                   <source src="arcpro_marl_grand_loop.mp4" type="video/mp4" />
                 </video>
               </div>
-              <div class="vid-tabs">
-                <div class="vid-tab-group">
-                  <button type="button" class="vid-tab active" data-target="vid-deploy" data-src="arcpro_marl_grand_loop.mp4" data-meta="Grand Loop 3D • 19,500 steps @ 15.6x">Grand Loop 3D</button>
-                  <button type="button" class="vid-tab" data-target="vid-deploy" data-src="arcpro_marl_full_lap.mp4" data-meta="Full Lap Convoy • 6,000 steps @ 4.8x">Full Lap Convoy</button>
+              <div class="vid-nav">
+                <div class="vid-links">
+                  <button type="button" class="vid-link active" data-target="vid-deploy" data-src="arcpro_marl_grand_loop.mp4" data-meta="Grand Loop • 15.6x">Grand Loop 3D</button>
+                  <button type="button" class="vid-link" data-target="vid-deploy" data-src="arcpro_marl_full_lap.mp4" data-meta="Full Lap • 4.8x">Full Lap</button>
                 </div>
-                <span class="video-meta" data-meta-for="vid-deploy">Grand Loop 3D &bull; 19,500 steps @ 15.6&times;</span>
+                <span class="vid-caption" data-meta-for="vid-deploy">Grand Loop &bull; 15.6&times;</span>
               </div>
-              <ul class="compact-bullets">
-                <li><strong>Jetson ready now:</strong> <code>44.8 MB</code> ONNX (0.0 parity/equiv/leak) + 50 Hz ROS 2 watchdogs</li>
-                <li class="b-blue"><strong>Baking live:</strong> <code>--high_fidelity</code> Stage 3 past <strong>273k / 8M steps</strong> (5.8 GB VRAM)</li>
-                <li class="b-orange"><strong>Hardware pending:</strong> Film physical indoor circuit (3DGS) &amp; run Cosmos on RTX PRO 6000</li>
-              </ul>
             </div>
 
-            <div class="graph-pane">
-              <img src="figures/fig8_deployment_pipeline.png"
-                   alt="4-stage deployment and hardware closure pipeline from verified ONNX through physical track validation" />
+            <div class="col-media">
+              <table class="booktabs">
+                <thead>
+                  <tr>
+                    <th>Component</th>
+                    <th>Measured</th>
+                    <th>Status</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td>Jetson ONNX + ROS 2</td>
+                    <td>44.8 MB, 0.0 err</td>
+                    <td class="status-ok">Verified</td>
+                  </tr>
+                  <tr>
+                    <td>High-fidelity MARL</td>
+                    <td>281k / 8M, 5.8 GB</td>
+                    <td class="status-run">Running</td>
+                  </tr>
+                  <tr>
+                    <td>Indoor 3DGS twin</td>
+                    <td>SH-3, auto-level</td>
+                    <td class="status-wait">Needs video</td>
+                  </tr>
+                  <tr>
+                    <td>Cosmos-Transfer2.5</td>
+                    <td>10 m clipped MP4s</td>
+                    <td class="status-wait">Needs 96 GB GPU</td>
+                  </tr>
+                </tbody>
+              </table>
+
+              <ul class="beamer-list col">
+                <li>50 Hz ROS 2 controller</li>
+                <li>Film physical indoor track next</li>
+                <li>Distill on RTX PRO 6000</li>
+              </ul>
             </div>
           </div>
         </div>
 
-        <div class="slide-ftr">
-          <span>ARCPro &bull; Camera-Only Asymmetric MARL &rarr; Physical F1Tenth Fleet &nbsp;&bull;&nbsp; Press <code>V</code> to play / pause</span>
+        <div class="footline">
+          <span>ARCPro — Camera-Only MARL</span>
+          <span>8 / 8</span>
         </div>
 
         <aside class="notes">
-          All software deployment pieces are verified at zero numerical error: 44.8 MB ONNX ready for
-          trtexec --fp16 and our 50 Hz ROS 2 AckermannDriveStamped node. Next: physical Jetson Orin
-          track testing, filming the custom indoor circuit for SH-3 NuRec, and batch Cosmos-Transfer2.5
-          distillation once the 96 GB RTX PRO 6000 arrives.
+          44.8 MB opset-17 ONNX verified with 0.0 parity, mirror, and leak error alongside the 50 Hz
+          ROS 2 Ackermann controller. Next: Jetson track test, indoor scan video, and RTX PRO 6000 Cosmos run.
         </aside>
       </section>
 
     </div>
   </div>
 
-  <!-- Minimal hint (visible on title slide, hidden on print) -->
-  <div id="key-hint" class="key-hint">&larr; &rarr; navigate &bull; F fullscreen &bull; V play/pause video &bull; S/N speaker notes</div>
-
-  <!-- Optional inline notes drawer (toggle with 'N') -->
   <div id="notes-drawer" role="region" aria-label="Speaker Notes">
     <div class="nd-hdr">
       <span>Speaker Notes</span>
@@ -552,18 +399,17 @@
     const deck = new Reveal({
       width: 1280,
       height: 720,
-      margin: 0.035,
+      margin: 0.03,
       minScale: 0.2,
       maxScale: 2.0,
       center: false,
       controls: true,
       controlsTutorial: false,
-      progress: true,
-      slideNumber: "c/t",
+      progress: false,
+      slideNumber: false,
       hash: true,
       history: true,
-      transition: "fade",
-      transitionSpeed: "fast",
+      transition: "none",
       backgroundTransition: "none",
       plugins: [RevealNotes]
     });
@@ -571,30 +417,25 @@
     deck.initialize().then(() => {
       const demoVideo = document.getElementById("demo-video");
       const videoMeta = document.getElementById("video-meta");
-      const allShowcaseBtns = Array.from(document.querySelectorAll(".reel-btn, .clip-item"));
-      const tabBtns = Array.from(document.querySelectorAll(".vid-tab"));
-      const keyHint = document.getElementById("key-hint");
+      const showcaseBtns = Array.from(document.querySelectorAll("[data-showcase='true']"));
+      const tabBtns = Array.from(document.querySelectorAll(".vid-link[data-target]"));
       const drawer = document.getElementById("notes-drawer");
       const drawerBody = document.getElementById("notes-drawer-body");
 
-      function setShowcaseSource(btn, autoplay) {
-        const src = btn.getAttribute("data-src");
-        const meta = btn.getAttribute("data-meta") || "";
-        allShowcaseBtns.forEach((b) => b.classList.remove("active"));
-        btn.classList.add("active");
-        if (videoMeta) videoMeta.textContent = meta;
-        if (demoVideo && src) {
-          demoVideo.pause();
-          demoVideo.src = src;
-          demoVideo.load();
-          if (autoplay) demoVideo.play().catch(() => {});
-        }
-      }
-
-      allShowcaseBtns.forEach((btn) => {
+      showcaseBtns.forEach((btn) => {
         btn.addEventListener("click", (ev) => {
           ev.stopPropagation();
-          setShowcaseSource(btn, true);
+          showcaseBtns.forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          const src = btn.getAttribute("data-src");
+          const meta = btn.getAttribute("data-meta") || "";
+          if (videoMeta) videoMeta.textContent = meta;
+          if (demoVideo && src) {
+            demoVideo.pause();
+            demoVideo.src = src;
+            demoVideo.load();
+            demoVideo.play().catch(() => {});
+          }
         });
       });
 
@@ -605,10 +446,8 @@
           const src = btn.getAttribute("data-src");
           const meta = btn.getAttribute("data-meta") || "";
           const vid = targetId ? document.getElementById(targetId) : null;
-          const group = btn.closest(".vid-tab-group");
-          if (group) {
-            group.querySelectorAll(".vid-tab").forEach((b) => b.classList.remove("active"));
-          }
+          const group = btn.closest(".vid-links");
+          if (group) group.querySelectorAll(".vid-link").forEach((b) => b.classList.remove("active"));
           btn.classList.add("active");
           const metaEl = document.querySelector(`[data-meta-for="${targetId}"]`);
           if (metaEl) metaEl.textContent = meta;
@@ -621,9 +460,9 @@
         });
       });
 
-      function syncSlideVideos(currentSlide) {
+      function syncVideos(slide) {
         document.querySelectorAll(".reveal section video").forEach((v) => {
-          if (currentSlide && currentSlide.contains(v)) {
+          if (slide && slide.contains(v)) {
             if (v.getAttribute("data-autoplay-muted") === "true") {
               v.muted = true;
               v.play().catch(() => {});
@@ -634,30 +473,24 @@
         });
       }
 
-      function updateNotesDrawer() {
+      function updateNotes() {
         const slide = deck.getCurrentSlide();
         const aside = slide ? slide.querySelector("aside.notes") : null;
-        drawerBody.textContent = aside ? aside.textContent.trim().replace(/\s+/g, " ") : "(No notes for this slide)";
-      }
-
-      function updateHintVisibility() {
-        const idx = deck.getIndices().h;
-        keyHint.style.display = idx === 0 ? "block" : "none";
+        drawerBody.textContent = aside ? aside.textContent.trim().replace(/\s+/g, " ") : "";
       }
 
       deck.on("slidechanged", (ev) => {
-        syncSlideVideos(ev.currentSlide);
-        updateNotesDrawer();
-        updateHintVisibility();
+        syncVideos(ev.currentSlide);
+        updateNotes();
       });
 
       document.addEventListener("keydown", (ev) => {
         if (ev.target && ["INPUT", "TEXTAREA", "SELECT"].includes(ev.target.tagName)) return;
-        const key = ev.key.toLowerCase();
-        if (key === "n") {
+        const k = ev.key.toLowerCase();
+        if (k === "n") {
           drawer.classList.toggle("open");
-          updateNotesDrawer();
-        } else if (key === "v") {
+          updateNotes();
+        } else if (k === "v") {
           const slide = deck.getCurrentSlide();
           const vid = slide ? slide.querySelector("video") : null;
           if (vid) {
@@ -667,9 +500,8 @@
         }
       });
 
-      syncSlideVideos(deck.getCurrentSlide());
-      updateNotesDrawer();
-      updateHintVisibility();
+      syncVideos(deck.getCurrentSlide());
+      updateNotes();
     });
   </script>
 </body>
