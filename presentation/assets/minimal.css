@@ -695,6 +695,237 @@ body,
 }
 
 /* ----------------------------------------------------------
+ * Visual-First Layouts: Title Video Split, Media+Graph & Crisp Bullets
+ * ---------------------------------------------------------- */
+.title-split {
+  display: grid;
+  grid-template-columns: 1.08fr 0.92fr;
+  gap: 36px;
+  align-items: center;
+  margin: auto 0;
+}
+
+.slide-title .title-split h1 {
+  font-size: 38px;
+  margin-bottom: 16px;
+}
+
+.hero-bullets {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.hero-bullets li {
+  position: relative;
+  padding-left: 18px;
+  font-size: 16.5px;
+  line-height: 1.38;
+  color: var(--ink-soft);
+}
+
+.hero-bullets li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 8px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--teal);
+}
+
+.hero-video-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.hero-video-caption {
+  font-family: var(--r-code-font);
+  font-size: 11.5px;
+  color: var(--muted);
+  display: flex;
+  justify-content: space-between;
+}
+
+/* Full-width Figure + Minimal Single-Row Bullet Strip */
+.fig-stage.tall img {
+  max-height: 468px;
+}
+
+.bullet-strip {
+  flex: 0 0 auto;
+  list-style: none;
+  margin: 10px 0 0 0;
+  padding: 12px 0 0 0;
+  border-top: 1px solid var(--hairline);
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 22px;
+}
+
+.bullet-strip li {
+  position: relative;
+  padding-left: 16px;
+  font-size: 14px;
+  line-height: 1.38;
+  color: var(--ink-soft);
+}
+
+.bullet-strip li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--teal);
+}
+
+.bullet-strip li.b-blue::before { background: var(--blue); }
+.bullet-strip li.b-orange::before { background: var(--orange); }
+.bullet-strip li.b-indigo::before { background: var(--indigo); }
+.bullet-strip li.b-red::before { background: var(--red); }
+
+/* Split Video (Left) + Data Graph (Right) */
+.media-graph-split {
+  display: grid;
+  grid-template-columns: 1.02fr 0.98fr;
+  gap: 26px;
+  flex: 1 1 auto;
+  min-height: 0;
+  align-items: center;
+}
+
+.media-graph-split.quad-left {
+  grid-template-columns: 0.84fr 1.16fr;
+  gap: 24px;
+}
+
+.video-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.quad-frame {
+  position: relative;
+  width: 100%;
+  max-height: 430px;
+  aspect-ratio: 710 / 770;
+  margin: 0 auto;
+  background: #0f172a;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.quad-frame video {
+  width: 100%;
+  height: 100%;
+  display: block;
+  object-fit: contain;
+  background: #0f172a;
+}
+
+.vid-tabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.vid-tab-group {
+  display: flex;
+  gap: 6px;
+}
+
+.vid-tab {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--white);
+  color: var(--ink-soft);
+  font-family: var(--r-main-font);
+  font-size: 12px;
+  font-weight: 600;
+  padding: 5px 10px;
+  border-radius: 4px;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, color 0.15s ease;
+}
+
+.vid-tab:hover {
+  border-color: var(--teal);
+  color: var(--ink);
+}
+
+.vid-tab.active {
+  background: var(--ink);
+  border-color: var(--ink);
+  color: var(--white);
+}
+
+.compact-bullets {
+  list-style: none;
+  margin: 4px 0 0 0;
+  padding: 10px 0 0 0;
+  border-top: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.compact-bullets li {
+  position: relative;
+  padding-left: 15px;
+  font-size: 13.8px;
+  line-height: 1.34;
+  color: var(--ink-soft);
+}
+
+.compact-bullets li::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 6px;
+  width: 6.5px;
+  height: 6.5px;
+  border-radius: 50%;
+  background: var(--teal);
+}
+
+.compact-bullets li.b-blue::before { background: var(--blue); }
+.compact-bullets li.b-orange::before { background: var(--orange); }
+.compact-bullets li.b-indigo::before { background: var(--indigo); }
+.compact-bullets li.b-red::before { background: var(--red); }
+
+.graph-pane {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 0;
+  height: 100%;
+}
+
+.graph-pane img {
+  max-width: 100%;
+  max-height: 535px;
+  width: auto;
+  height: auto;
+  object-fit: contain;
+  display: block;
+  margin: 0;
+  border: none;
+  box-shadow: none;
+}
+
+/* ----------------------------------------------------------
  * Optional On-Screen Speaker Notes Drawer (Press 'N')
  * Fallback if podium Chrome blocks 'S' popup windows over file://
  * ---------------------------------------------------------- */
