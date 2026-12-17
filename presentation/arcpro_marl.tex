@@ -24,28 +24,35 @@
 
 % -----------------------------------------------------------------------------
 \begin{frame}{Fleet Rollouts in Isaac Sim}
-  \begin{center}
-    \href{run:arcpro_marl_showcase.mp4}{%
-      \includegraphics[width=0.78\textwidth]{assets/showcase_poster.jpg}%
-    }
-  \end{center}
-  \vspace{0.3em}
-  \begin{columns}[T]
-    \column{0.33\textwidth}\begin{itemize}\item 21k shared policy parameters\end{itemize}
-    \column{0.33\textwidth}\begin{itemize}\item Zero GPS or V2V radio\end{itemize}
-    \column{0.33\textwidth}\begin{itemize}\item 48 cameras, single RTX 3060\end{itemize}
+  \begin{columns}[c]
+    \column{0.68\textwidth}
+      \href{run:arcpro_marl_showcase.mp4}{\includegraphics[width=\textwidth]{assets/showcase_poster.jpg}}
+    \column{0.30\textwidth}
+      \begin{itemize}
+        \item 21k shared policy parameters
+        \item Zero GPS or V2V radio
+        \item 48 cameras, single RTX 3060
+      \end{itemize}
   \end{columns}
+  \note[item]{5-Scenario Showcase: 25 s montage compressing 183 s of zero-reset Isaac Sim rollouts.}
+  \note[item]{1. Convoy + PiP (7.2x): 3 cars sharing one 21k policy with live RGB + 32-bin depth overlay.}
+  \note[item]{2. V2I 4-Way (6.0x): Signal-coordinated stop-bar braking (Shield-OFF) and turn-taking.}
+  \note[item]{3. Vision Yield (6.0x): Signals disabled; pure camera + depth crossing negotiation.}
+  \note[item]{4. Platoon Queue (6.6x): 32-bin depth headway control without V2V broadcasts.}
+  \note[item]{5. 3D Hill Pass (9.6x): 26.7 deg (2.5 m) hill climb and crest pass with zero false stops.}
 \end{frame}
 
 % -----------------------------------------------------------------------------
 \begin{frame}{System Architecture}
-  \begin{center}
-    \includegraphics[width=0.96\textwidth]{figures/fig1_metropolis.png}
-  \end{center}
-  \begin{columns}[T]
-    \column{0.33\textwidth}\begin{itemize}\item RGB keypoints + 32-bin depth\end{itemize}
-    \column{0.33\textwidth}\begin{itemize}\item Exact left-right mirror symmetry\end{itemize}
-    \column{0.33\textwidth}\begin{itemize}\item Privileged critic removed at deploy\end{itemize}
+  \begin{columns}[c]
+    \column{0.25\textwidth}
+      \begin{itemize}
+        \item RGB keypoints + 32-bin depth
+        \item Exact left-right mirror symmetry
+        \item Privileged critic removed at deploy
+      \end{itemize}
+    \column{0.73\textwidth}
+      \includegraphics[width=\textwidth]{figures/fig1_metropolis.png}
   \end{columns}
 \end{frame}
 
@@ -83,25 +90,29 @@
 
 % -----------------------------------------------------------------------------
 \begin{frame}{Training Curves and Symmetry}
-  \begin{center}
-    \includegraphics[width=0.96\textwidth]{figures/fig3_metropolis.png}
-  \end{center}
-  \begin{columns}[T]
-    \column{0.33\textwidth}\begin{itemize}\item 33 consecutive zero-reset laps\end{itemize}
-    \column{0.33\textwidth}\begin{itemize}\item 0.000 error across 232 checkpoints\end{itemize}
-    \column{0.33\textwidth}\begin{itemize}\item High-fidelity run past 281k steps\end{itemize}
+  \begin{columns}[c]
+    \column{0.25\textwidth}
+      \begin{itemize}
+        \item 33 consecutive zero-reset laps
+        \item 0.000 error across 232 checkpoints
+        \item High-fidelity run past 282k steps
+      \end{itemize}
+    \column{0.73\textwidth}
+      \includegraphics[width=\textwidth]{figures/fig3_metropolis.png}
   \end{columns}
 \end{frame}
 
 % -----------------------------------------------------------------------------
 \begin{frame}{NuRec 3DGS Digital Twin}
-  \begin{center}
-    \includegraphics[width=0.96\textwidth]{figures/fig6_metropolis.png}
-  \end{center}
-  \begin{columns}[T]
-    \column{0.33\textwidth}\begin{itemize}\item 48 live 3DGS cameras\end{itemize}
-    \column{0.33\textwidth}\begin{itemize}\item \alert{7.5$\times$} reward via KL-anchored RL\end{itemize}
-    \column{0.33\textwidth}\begin{itemize}\item SH-3 and auto-level floor ready\end{itemize}
+  \begin{columns}[c]
+    \column{0.25\textwidth}
+      \begin{itemize}
+        \item 48 live 3DGS cameras
+        \item \alert{7.5$\times$} reward via KL-anchored RL
+        \item SH-3 and auto-level floor ready
+      \end{itemize}
+    \column{0.73\textwidth}
+      \includegraphics[width=\textwidth]{figures/fig6_metropolis.png}
   \end{columns}
 \end{frame}
 
@@ -122,6 +133,23 @@
 \end{frame}
 
 % -----------------------------------------------------------------------------
+\begin{frame}{ARCPro and Future Alpamayo}
+  \begin{columns}[c]
+    \column{0.25\textwidth}
+      \begin{itemize}
+        \item ARCPro: \alert{50\,Hz} reactive control
+        \item Alpamayo: 2B--34B semantic reasoning
+        \item Meta-actions drive our command tokens
+      \end{itemize}
+    \column{0.73\textwidth}
+      \includegraphics[width=\textwidth]{figures/fig8_alpamayo_metropolis.png}
+  \end{columns}
+  \note[item]{System 1 vs System 2: ARCPro runs 21k params (44.8 MB ONNX) at 50 Hz (<20 ms) on Jetson Orin with 0.000 mirror bias; NVIDIA Alpamayo runs 2B-34B Cosmos-Reason VLM + diffusion at ~5-10 Hz (~99 ms) on Blackwell/Thor.}
+  \note[item]{Live hierarchical control: Alpamayo outputs Chain-of-Causation meta-actions directly into ARCPro slots 0/1/2 (turn\_token, go\_signal, pass\_cmd) with zero actor rewrite and 50 Hz local depth fallback if the VLM stalls.}
+  \note[item]{Offline teacher distillation: Alpamayo (10B-34B) + Cosmos-Transfer2.5 on the 96 GB RTX PRO 6000 label hard long-tail edge cases to distill into our 44.8 MB Orin policy.}
+\end{frame}
+
+% -----------------------------------------------------------------------------
 \begin{frame}{Deployment and Next Steps}
   \begin{columns}[c]
     \column{0.46\textwidth}
@@ -134,9 +162,9 @@
           Component & Measured & Status \\
           \midrule
           Jetson ONNX + ROS 2 & 44.8 MB, 0.0 err & Verified \\
-          High-fidelity MARL & 281k / 8M, 5.8 GB & Running \\
+          High-fidelity MARL & 282k / 8M, 5.8 GB & Running \\
           Indoor 3DGS twin & SH-3, auto-level & Needs video \\
-          Cosmos-Transfer2.5 & 10\,m clipped MP4s & Needs 96 GB GPU \\
+          Cosmos + Alpamayo & 10\,m MP4s / tokens & Needs 96 GB GPU \\
           \bottomrule
         \end{tabular}
       \end{table}
@@ -146,6 +174,10 @@
         \item Distill on RTX PRO 6000
       \end{itemize}
   \end{columns}
+  \note[item]{Jetson ONNX + ROS 2: 44.8 MB opset-17 export verified at 0.0 parity/mirror/leak; compiles via trtexec --fp16 for 50 Hz AckermannDriveStamped with sensor watchdogs and E-stop.}
+  \note[item]{High-fidelity MARL: Live 16x3 Stage 3 run using RTX 8 spp, PhysX 24/8, KL anchor 0.015, and indoor DR toward 8M steps.}
+  \note[item]{Indoor 3DGS twin: Film physical track (including 25-35 cm car-height pass) -> COLMAP/3DGRUT -> RANSAC auto-level + SH-3 glossy reflections -> KL-RL on flat Z=0 proxy.}
+  \note[item]{Cosmos + Alpamayo: On 96 GB RTX PRO 6000, Cosmos-Transfer2.5 (~65 GB VRAM) relights 10 m MP4 rollouts and Alpamayo acts as a System-2 reasoner or offline distillation teacher.}
 \end{frame}
 
 \end{document}

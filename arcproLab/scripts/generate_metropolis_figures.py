@@ -86,7 +86,7 @@ def _t(ax: plt.Axes, x: float, y: float, s: str, sz: float = 9.0, col: str = M["
 
 def plot_arch_metropolis(out_dir: Path) -> None:
     """TikZ-style clean rectangular architecture schematic (zero pastel AI cards)."""
-    fig, ax = plt.subplots(figsize=(12.6, 5.2), facecolor=M["bg"])
+    fig, ax = plt.subplots(figsize=(10.8, 5.6), facecolor=M["bg"])
     ax.set_facecolor(M["bg"])
     ax.set(xlim=(0, 100), ylim=(0, 52))
     ax.axis("off")
@@ -106,7 +106,7 @@ def plot_arch_metropolis(out_dir: Path) -> None:
 
     _box(ax, 35.0, 21.0, 30.0, 28.5, fc="#FFFFFF", ec=M["orange"], lw=1.5)
     _box(ax, 35.0, 44.5, 30.0, 5.0, fc=M["orange"], ec=M["orange"], lw=1.0, z=3)
-    _t(ax, 50.0, 47.0, "Shared Policy Actor (21k Params)", 9.6, "#FFFFFF", bold=True)
+    _t(ax, 50.0, 47.0, "Shared Policy Actor (21k Params)", 8.8, "#FFFFFF", bold=True)
     for y0, lbl, sub in (
         (35.0, "Exact L/R Mirror Fusion", "G(I) + flip(G(flip(I)))  →  0.000 bias"),
         (25.2, "Continuous Action Head", "Steering angle + Throttle / Brake"),
@@ -222,8 +222,8 @@ def plot_v2i_metropolis(metrics: dict[str, Any], s3: dict[str, dict[str, Any]], 
 
 def plot_curves_metropolis(metrics: dict[str, Any], out_dir: Path) -> None:
     """3-panel learning curves & 312-checkpoint symmetry audit in Metropolis palette."""
-    fig = plt.figure(figsize=(13.6, 5.4), facecolor=M["bg"])
-    outer = gridspec.GridSpec(1, 2, width_ratios=[1.35, 1.0], wspace=0.25)
+    fig = plt.figure(figsize=(11.2, 6.2), facecolor=M["bg"])
+    outer = gridspec.GridSpec(1, 2, width_ratios=[1.32, 1.0], wspace=0.28)
     ax_l = fig.add_subplot(outer[0])
     rgs = gridspec.GridSpecFromSubplotSpec(2, 1, subplot_spec=outer[1], height_ratios=[1.15, 1.0], hspace=0.52)
     ax_rt, ax_rb = fig.add_subplot(rgs[0]), fig.add_subplot(rgs[1])
@@ -248,12 +248,12 @@ def plot_curves_metropolis(metrics: dict[str, Any], out_dir: Path) -> None:
         bx, med, _, _ = smooth_binned(*hf_xy, 10000)
         if bx.size:
             ax_l.scatter([bx[-1] / 1000.0], [med[-1]], color=M["orange"], edgecolor=M["bg"], s=55, zorder=6, lw=1.2)
-            ax_l.annotate(f"Live ({hf_xy[0].max() / 1000:.0f}k / 8M)", xy=(bx[-1] / 1000.0, med[-1]), xytext=(265, 1300),
+            ax_l.annotate(f"Live ({hf_xy[0].max() / 1000:.0f}k / 8M)", xy=(bx[-1] / 1000.0, med[-1]), xytext=(248, 1250),
                           fontsize=8.2, fontweight="bold", color=M["orange"],
                           arrowprops=dict(arrowstyle="->", color=M["orange"], lw=1.1))
     ax_l.set(xlabel="Training Steps (thousands)", ylabel="Mean Episode Length", xlim=(0, 398), ylim=(0, 11800))
     ax_l.set_title("Multi-Agent Fleet Survival", fontsize=11.0, fontweight="bold", color=M["teal"], pad=8)
-    ax_l.legend(loc="upper center", ncol=2, frameon=True, facecolor=M["bg"], edgecolor=M["rule"], fontsize=7.6)
+    ax_l.legend(loc="upper center", ncol=2, frameon=True, facecolor=M["bg"], edgecolor=M["rule"], fontsize=7.2)
 
     _ax_m(ax_rt)
     m5x, m5y = metrics["tb"]["m005"]
@@ -265,7 +265,7 @@ def plot_curves_metropolis(metrics: dict[str, Any], out_dir: Path) -> None:
         ax_rt.fill_between(xs5, 0, laps5, color=M["teal"], alpha=0.09, lw=0)
         ax_rt.plot(xs5, laps5, color=M["teal"], lw=2.1)
         ax_rt.scatter([xs5[-1]], [laps5[-1]], color=M["teal"], s=45, zorder=6)
-        ax_rt.annotate("33.0 zero-reset laps", xy=(xs5[-1], laps5[-1]), xytext=(220, 31.0),
+        ax_rt.annotate("33.0 zero-reset laps", xy=(xs5[-1], laps5[-1]), xytext=(170, 31.0),
                        fontsize=8.2, fontweight="bold", color=M["teal"],
                        arrowprops=dict(arrowstyle="->", color=M["teal"], lw=1.0))
     ax_rt.set(xlabel="Steps (thousands)", ylabel="Consecutive Laps", xlim=(0, 965), ylim=(0, 39))
@@ -278,16 +278,16 @@ def plot_curves_metropolis(metrics: dict[str, Any], out_dir: Path) -> None:
     ax_rb.plot(np.arange(1, n_leg + 1), leg, color=M["red"], lw=1.5)
     ax_rb.axvline(n_leg + 0.5, color=M["teal"], linestyle="--", lw=1.0)
     ax_rb.plot(np.arange(n_leg + 1, n_leg + n_eq + 1), eq, color=M["green"], lw=2.4)
-    _t(ax_rb, max(1, n_leg // 2), 0.285, f"Legacy ({n_leg})\nLeft drift", 7.8, M["red"], bold=True, va="top")
-    _t(ax_rb, n_leg + 18, 0.14, f"0.000 L/R error across all {n_eq}\nequivariant checkpoints", 8.2, M["teal"], bold=True, ha="left")
+    _t(ax_rb, max(1, n_leg // 2), 0.285, f"Legacy ({n_leg})\nLeft drift", 7.6, M["red"], bold=True, va="top")
+    _t(ax_rb, n_leg + 15, 0.14, f"0.000 L/R error across\nall {n_eq} equivariant ckpts", 8.0, M["teal"], bold=True, ha="left")
     ax_rb.set(xlabel="Checkpoint Index", ylabel="L/R Bias / Err", xlim=(1, n_leg + n_eq), ylim=(-0.02, 0.31))
-    ax_rb.set_title(f"Mirror Symmetry ({metrics['n_probes']} Probed Checkpoints)", fontsize=10.5, fontweight="bold", color=M["teal"], pad=7)
+    ax_rb.set_title(f"Mirror Symmetry ({metrics['n_probes']} Probed)", fontsize=10.5, fontweight="bold", color=M["teal"], pad=7)
     _save_m(fig, out_dir, "fig3_metropolis")
 
 
 def plot_nurec_metropolis(nurec: dict[str, Any], out_dir: Path) -> None:
     """M009 NuRec 3DGS KL-anchored RL curve & audit bars in Metropolis palette."""
-    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(13.2, 4.9), gridspec_kw={"width_ratios": [1.2, 1.0], "wspace": 0.34}, facecolor=M["bg"])
+    fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(11.0, 5.8), gridspec_kw={"width_ratios": [1.18, 1.0], "wspace": 0.36}, facecolor=M["bg"])
     _ax_m(ax1)
     rx, ry = nurec["rew"]
     lx, ly = nurec["len"]
@@ -330,7 +330,7 @@ def plot_nurec_metropolis(nurec: dict[str, Any], out_dir: Path) -> None:
     ax2.set(ylabel="Closed-Loop Progress (m)", ylim=(0, 7.2))
     ax2.legend(loc="upper right", frameon=True, facecolor=M["bg"], edgecolor=M["rule"], fontsize=7.9)
     ax2.set_title("Zero-Shot USD→3DGS vs. KL Fine-Tuning", fontsize=11.0, fontweight="bold", color=M["teal"], pad=9)
-    _t(ax2, -0.35, 6.75, f"libnrend.so: {nurec['kl_ft']['vram_gb']:.2f} GB VRAM (+0 MB)", 7.8, M["gray"], ha="left")
+    _t(ax2, -0.38, 6.95, f"libnrend.so\n{nurec['kl_ft']['vram_gb']:.2f} GB (+0 MB)", 7.7, M["gray"], ha="left", va="top")
     _save_m(fig, out_dir, "fig6_metropolis")
 
 
@@ -375,6 +375,59 @@ def plot_indoor_metropolis(m10: dict[str, Any], out_dir: Path) -> None:
     _save_m(fig, out_dir, "fig7_metropolis")
 
 
+def plot_alpamayo_metropolis(out_dir: Path) -> None:
+    """TikZ-style dual-system diagram: Future Alpamayo (System 2) + ARCPro RL (System 1)."""
+    fig, ax = plt.subplots(figsize=(10.8, 5.8), facecolor=M["bg"])
+    ax.set_facecolor(M["bg"])
+    ax.set(xlim=(0, 100), ylim=(0, 62))
+    ax.axis("off")
+
+    # Top block: Alpamayo (System 2 Semantic Reasoner)
+    _box(ax, 2.0, 39.5, 96.0, 20.5, fc="#FFFFFF", ec=M["teal"], lw=1.4)
+    _box(ax, 2.0, 54.6, 96.0, 5.4, fc=M["teal"], ec=M["teal"], lw=1.0, z=3)
+    _t(ax, 50.0, 57.3, "Future System 2 — NVIDIA Alpamayo (2B–34B VLA  |  ~5–10 Hz)", 9.4, "#FAFAFA", bold=True)
+    for x0, lbl, sub in (
+        (4.0, "Cosmos-Reason VLM", "Multi-cam video + prompts\nChain-of-Causation traces"),
+        (36.0, "Diffusion Trajectory Expert", "Long-tail edge cases\n~6.4 s plans + meta-actions"),
+        (68.0, "Hardware & Role", "RTX PRO 6000 / DRIVE Thor\nSlow semantic planner / teacher"),
+    ):
+        _box(ax, x0, 41.2, 28.0, 11.4, fc=M["bg"], ec=M["rule"], lw=0.8, z=3)
+        _t(ax, x0 + 14.0, 49.4, lbl, 8.7, M["teal"], bold=True)
+        _t(ax, x0 + 14.0, 44.5, sub, 7.7, M["gray"], linespacing=1.28)
+
+    # Integration bridges (two clean arrows)
+    arr = dict(arrowstyle="-|>", mutation_scale=13, lw=1.7, zorder=5)
+    ax.add_patch(patches.FancyArrowPatch((16.0, 39.3), (16.0, 31.8), color=M["orange"], **arr))
+    _t(ax, 17.8, 35.6, "Live meta-actions → turn, go & pass tokens", 8.1, M["orange"], bold=True, ha="left")
+    ax.add_patch(patches.FancyArrowPatch((86.0, 39.3), (86.0, 31.8), color=M["teal_mid"], linestyle="--", **arr))
+    _t(ax, 84.2, 35.6, "Offline teacher distillation", 7.9, M["teal_mid"], ha="right", style="italic")
+
+    # Middle block: ARCPro RL (System 1 Fast Reactive Controller)
+    _box(ax, 2.0, 11.2, 96.0, 20.4, fc="#FFFFFF", ec=M["orange"], lw=1.5)
+    _box(ax, 2.0, 26.2, 96.0, 5.4, fc=M["orange"], ec=M["orange"], lw=1.0, z=3)
+    _t(ax, 50.0, 28.9, "Today's System 1 — ARCPro RL (21k Core Params  |  50 Hz Jetson Orin)", 9.4, "#FFFFFF", bold=True)
+    for x0, lbl, sub in (
+        (4.0, "Equivariant Vision Control", "ResNet-18 + 32 keypoints\nExact 0.000 L/R symmetry"),
+        (36.0, "50 Hz Safety & Fallback", "32-bin slope-filtered depth\nSafe if VLM stalls (>100 ms)"),
+        (68.0, "Zero-Rewrite Interface", "Consumes slots 0, 1, 2 directly\n44.8 MB ONNX → Ackermann"),
+    ):
+        _box(ax, x0, 12.8, 28.0, 11.4, fc=M["bg"], ec=M["rule"], lw=0.8, z=3)
+        _t(ax, x0 + 14.0, 21.0, lbl, 8.7, M["teal"], bold=True)
+        _t(ax, x0 + 14.0, 16.1, sub, 7.7, M["gray"], linespacing=1.28)
+
+    # Compact bottom comparison strip (clean horizontal rules, booktabs style)
+    ax.plot([2.0, 98.0], [8.6, 8.6], color=M["teal"], lw=1.3)
+    ax.plot([2.0, 98.0], [1.6, 1.6], color=M["teal"], lw=1.3)
+    for x0, head, vals in (
+        (18.0, "Parameter Scale", "21k (44.8 MB)  vs.  2B–34B"),
+        (50.0, "Loop Rate / Latency", "50 Hz (<20 ms)  vs.  5–10 Hz (~99 ms)"),
+        (82.0, "Target Compute", "Jetson Orin  vs.  Thor / RTX 6000"),
+    ):
+        _t(ax, x0, 6.6, head, 7.8, M["gray"], bold=True)
+        _t(ax, x0, 3.6, vals, 8.0, M["teal"], bold=True)
+    _save_m(fig, out_dir, "fig8_alpamayo_metropolis")
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Generate Metropolis Beamer-styled figures.")
     parser.add_argument("--out_dir", type=Path, default=ROOT / "presentation" / "figures")
@@ -403,7 +456,8 @@ def main() -> int:
     plot_curves_metropolis(metrics, args.out_dir)
     plot_nurec_metropolis(nurec, args.out_dir)
     plot_indoor_metropolis(m10, args.out_dir)
-    print(f"[MetropolisFigures] Saved 6 Metropolis Beamer PNG + SVG figures to {args.out_dir}")
+    plot_alpamayo_metropolis(args.out_dir)
+    print(f"[MetropolisFigures] Saved 7 Metropolis Beamer PNG + SVG figures to {args.out_dir}")
     return 0
 
 

@@ -26,8 +26,12 @@
         </div>
 
         <aside class="notes">
-          Decentralized 3-car F1Tenth fleet trained with 48 parallel cameras on a single 12 GB RTX 3060,
-          using only onboard RGB and a 32-bin slope-filtered depth corridor — zero GPS or V2V radio.
+          <ul>
+            <li><strong>Goal:</strong> Coordinate a 3-car 1:10 F1Tenth fleet using only onboard front cameras and forward depth.</li>
+            <li><strong>No global infrastructure:</strong> Zero GPS, zero HD map coordinates, and zero vehicle-to-vehicle (V2V) radio broadcasts at deployment.</li>
+            <li><strong>Single consumer GPU:</strong> All 48 parallel robot cameras train on one 12 GB RTX 3060 in ~5.8–6.7 GB VRAM with +0 MB drift.</li>
+            <li><strong>Controls:</strong> Use arrow keys to navigate, <strong>V</strong> to play/pause the active slide video, and <strong>S</strong> or <strong>N</strong> for speaker notes.</li>
+          </ul>
         </aside>
       </section>
 
@@ -56,66 +60,81 @@
               </div>
             </div>
 
-            <div class="clip-index">
-              <div class="clip-index-hdr">Individual Scenarios</div>
-              <button type="button" class="clip-btn" data-showcase="true" data-src="clips/convoy_pip.mp4" data-meta="Convoy + Onboard PiP • 7.2x"><span>1. Convoy + PiP</span><span class="spd">7.2&times;</span></button>
-              <button type="button" class="clip-btn" data-showcase="true" data-src="clips/v2i_four_way.mp4" data-meta="V2I 4-Way Crossing • 6.0x"><span>2. V2I 4-Way</span><span class="spd">6.0&times;</span></button>
-              <button type="button" class="clip-btn" data-showcase="true" data-src="clips/visual_yield.mp4" data-meta="Vision-Only Yield • 6.0x"><span>3. Vision Yield</span><span class="spd">6.0&times;</span></button>
-              <button type="button" class="clip-btn" data-showcase="true" data-src="clips/platoon_queue.mp4" data-meta="Platoon Queue • 6.6x"><span>4. Platoon Queue</span><span class="spd">6.6&times;</span></button>
-              <button type="button" class="clip-btn" data-showcase="true" data-src="clips/hill_3d.mp4" data-meta="3D Hill + Oncoming • 9.6x"><span>5. 3D Hill Pass</span><span class="spd">9.6&times;</span></button>
+            <div class="showcase-side">
+              <div class="clip-index">
+                <div class="clip-index-hdr">Individual Scenarios</div>
+                <button type="button" class="clip-btn" data-showcase="true" data-src="clips/convoy_pip.mp4" data-meta="Convoy + Onboard PiP • 7.2x"><span>1. Convoy + PiP</span><span class="spd">7.2&times;</span></button>
+                <button type="button" class="clip-btn" data-showcase="true" data-src="clips/v2i_four_way.mp4" data-meta="V2I 4-Way Crossing • 6.0x"><span>2. V2I 4-Way</span><span class="spd">6.0&times;</span></button>
+                <button type="button" class="clip-btn" data-showcase="true" data-src="clips/visual_yield.mp4" data-meta="Vision-Only Yield • 6.0x"><span>3. Vision Yield</span><span class="spd">6.0&times;</span></button>
+                <button type="button" class="clip-btn" data-showcase="true" data-src="clips/platoon_queue.mp4" data-meta="Platoon Queue • 6.6x"><span>4. Platoon Queue</span><span class="spd">6.6&times;</span></button>
+                <button type="button" class="clip-btn" data-showcase="true" data-src="clips/hill_3d.mp4" data-meta="3D Hill + Oncoming • 9.6x"><span>5. 3D Hill Pass</span><span class="spd">9.6&times;</span></button>
+              </div>
+
+              <ul class="beamer-list col">
+                <li>21k shared policy parameters</li>
+                <li>Zero GPS or V2V radio</li>
+                <li>48 cameras, single RTX 3060</li>
+              </ul>
             </div>
           </div>
-
-          <ul class="beamer-list row-3">
-            <li>21k shared policy parameters</li>
-            <li>Zero GPS or V2V radio</li>
-            <li>48 cameras, single RTX 3060</li>
-          </ul>
         </div>
 
         <div class="footline">
           <span>ARCPro — Camera-Only MARL</span>
-          <span>1 / 8</span>
+          <span>1 / 9</span>
         </div>
 
         <aside class="notes">
-          Zero-reset 3-car Isaac Sim rollouts sharing one 21k-parameter onboard policy across
-          intersections, platoons, and the 2.5 m 3D hill. Press V to play or pause.
+          <ul>
+            <li><strong>5-Scenario Showcase (default reel):</strong> 25 s montage compressing 183 s (3+ minutes) of continuous zero-reset Isaac Sim rollouts across all five scenarios below.</li>
+            <li><strong>Full Lap &amp; Grand Loop 3D reels:</strong> Uninterrupted 6,000-step (2 min sim) 3-car convoy lap and 19,500-step (6.5 min sim) full outer 3D elevation loop.</li>
+            <li><strong>1. Convoy + PiP (7.2&times;):</strong> Three cars sharing identical 21k-parameter weights; the Picture-in-Picture overlay shows the exact raw 224&times;224 front RGB feed and 32-bin forward depth bar that the policy sees (no ground-truth lines or boxes).</li>
+            <li><strong>2. V2I 4-Way (6.0&times;):</strong> Coordinated 4-way intersection with V2I traffic-light arbitration active — cars brake at the transverse white stop bar using neural throttle (Shield-OFF) and take turns sequentially without gridlock.</li>
+            <li><strong>3. Vision Yield (6.0&times;):</strong> Traffic signals completely disabled (go_signal = 1.0 always) — approaching cars must visually detect crossing peers from front camera + depth alone and yield without radio coordination.</li>
+            <li><strong>4. Platoon Queue (6.6&times;):</strong> Three cars spawned back-to-back in one right-hand lane — the 32-bin forward depth corridor regulates safe following headway and stopping cascades without any V2V distance broadcasts.</li>
+            <li><strong>5. 3D Hill Pass (9.6&times;):</strong> Full climb and descent of the &plusmn;26.7&deg; (2.5 m tall) outer loop hill while passing an oncoming peer at the crest — proves our surface-slope depth filter rejects steep asphalt ramps with zero phantom stops.</li>
+          </ul>
         </aside>
       </section>
 
       <!-- ============================================================
-           FRAME 3: SYSTEM ARCHITECTURE (FIG 1 METROPOLIS)
+           FRAME 3: SYSTEM ARCHITECTURE (LEFT BULLETS + RIGHT FIG 1)
            ============================================================ -->
       <section>
         <div class="frametitle">System Architecture</div>
         <div class="frame-progress"><div class="frame-progress-fill" style="width: 25%;"></div></div>
 
         <div class="frame-body">
-          <div class="fig-full">
-            <img src="figures/fig1_metropolis.png" alt="Decentralized camera-only actor and centralized training-only critic" />
-          </div>
+          <div class="cols-side">
+            <ul class="beamer-list side">
+              <li>RGB keypoints + 32-bin depth</li>
+              <li>Exact left-right mirror symmetry</li>
+              <li>Privileged critic removed at deploy</li>
+            </ul>
 
-          <ul class="beamer-list row-3">
-            <li>RGB keypoints + 32-bin depth</li>
-            <li>Exact left-right mirror symmetry</li>
-            <li>Privileged critic removed at deploy</li>
-          </ul>
+            <div class="col-graph">
+              <img src="figures/fig1_metropolis.png" alt="Decentralized camera-only actor and centralized training-only critic" />
+            </div>
+          </div>
         </div>
 
         <div class="footline">
           <span>ARCPro — Camera-Only MARL</span>
-          <span>2 / 8</span>
+          <span>2 / 9</span>
         </div>
 
         <aside class="notes">
-          Frozen ResNet-18 Spatial Softmax produces 32 RGB keypoints paired with a 32-bin slope-filtered
-          depth scan. Exact mirror fusion enforces 0.000 L/R bias; the 24D Critic trains only in sim.
+          <ul>
+            <li><strong>Onboard perception only:</strong> Frozen ResNet-18 with Spatial Softmax extracts 32 continuous 2D RGB keypoints (115&deg; FOV), concatenated with a 32-bin slope-filtered depth scan (&plusmn;42&deg;) and onboard wheel speed / turn command.</li>
+            <li><strong>Exact mirror equivariance:</strong> Evaluating both the raw frame and its horizontal mirror enforces exact 0.000 left-right steering bias by construction across every robot.</li>
+            <li><strong>Asymmetric CTDE Critic:</strong> During training only, a separate 24D Critic sees exact lane error, headway, time-to-collision (TTC), and junction priority — then is completely discarded at deployment.</li>
+            <li><strong>At-fault collision credit:</strong> When one car causes a crash, only the kinematically responsible agent gets the crash penalty; innocent peers truncate cleanly so value bootstrapping stays intact.</li>
+          </ul>
         </aside>
       </section>
 
       <!-- ============================================================
-           FRAME 4: SAFETY AND 3D TERRAIN (VIDEO + FIG 4 METROPOLIS)
+           FRAME 4: SAFETY AND 3D TERRAIN (LEFT VIDEO+BULLETS | RIGHT FIG 4)
            ============================================================ -->
       <section>
         <div class="frametitle">Safety and 3D Terrain</div>
@@ -151,17 +170,20 @@
 
         <div class="footline">
           <span>ARCPro — Camera-Only MARL</span>
-          <span>3 / 8</span>
+          <span>3 / 9</span>
         </div>
 
         <aside class="notes">
-          M007 dynamic car-following drops from 9 crashes to 0 (24/24 pass). The vertical surface-slope
-          depth filter rejects 26.7-degree asphalt ramps while keeping cars visible — 100% hill pass.
+          <ul>
+            <li><strong>Dynamic obstacle safety (top plot):</strong> In M007 headless traffic audits, car-following climbs from 62.5% (15/24, 9 crashes) at 100k steps to 100.0% (24/24, 0 crashes) by 375k steps.</li>
+            <li><strong>Why naive depth fails on hills:</strong> At &plusmn;26.7&deg; ramp entries, empty asphalt rises above the flat camera horizon, causing standard depth thresholds to brake falsely at the base of the climb.</li>
+            <li><strong>Slope-filter fix (bottom plot):</strong> Unprojecting depth to chassis coordinates and requiring vertical surface slope &gt; 45&deg; rejects asphalt ramps with an 18.3&deg; margin while detecting F1Tenth decks — hitting 100% (48/48 M008, 24/24 Stage 3) with zero false stops.</li>
+          </ul>
         </aside>
       </section>
 
       <!-- ============================================================
-           FRAME 5: V2I VS. VISION-ONLY YIELDING (VIDEO + FIG 5)
+           FRAME 5: V2I VS. VISION-ONLY YIELDING (LEFT VIDEO+BULLETS | RIGHT FIG 5)
            ============================================================ -->
       <section>
         <div class="frametitle">V2I vs. Vision-Only Yielding</div>
@@ -197,77 +219,92 @@
 
         <div class="footline">
           <span>ARCPro — Camera-Only MARL</span>
-          <span>4 / 8</span>
+          <span>4 / 9</span>
         </div>
 
         <aside class="notes">
-          Calibrated 16x3 Shield-OFF bake-off: Stage 3 1375k hits 100% (48/48, 0 OBB) V2I crossings,
-          while 1275k doubles pure vision-only yielding to 45.8% (22/48, 6 OBB).
+          <ul>
+            <li><strong>Calibrated 16&times;3 bake-off (Shield-OFF):</strong> Evaluates identical weights both with lightweight V2I stop-bar signals and with all signals turned off (pure vision).</li>
+            <li><strong>Stage 3 V2I Champion (1375k):</strong> Reaches 100.0% (48/48) on 3-car 4-way intersections with 0 inter-car OBB collisions and 100% (24/24) on steep 3D hills.</li>
+            <li><strong>Stage 3 Vision Champion (1275k):</strong> Doubles signal-free pure-camera yielding from 22.9% (Stage 1) to 45.8% (22/48) while dropping collisions to 6.</li>
+            <li><strong>Physical blind-spot limit:</strong> Perpendicular cross-traffic waiting at adjacent arms sits outside a single front bumper camera's &plusmn;57.5&deg; RGB / &plusmn;42&deg; depth cone until it enters the box.</li>
+          </ul>
         </aside>
       </section>
 
       <!-- ============================================================
-           FRAME 6: TRAINING CURVES AND SYMMETRY (FIG 3 METROPOLIS)
+           FRAME 6: TRAINING CURVES AND SYMMETRY (LEFT BULLETS + RIGHT FIG 3)
            ============================================================ -->
       <section>
         <div class="frametitle">Training Curves and Symmetry</div>
         <div class="frame-progress"><div class="frame-progress-fill" style="width: 62.5%;"></div></div>
 
         <div class="frame-body">
-          <div class="fig-full">
-            <img src="figures/fig3_metropolis.png" alt="Multi-agent survival curves, M005 33-lap endurance, and 312-checkpoint mirror symmetry audit" />
-          </div>
+          <div class="cols-side">
+            <ul class="beamer-list side">
+              <li>33 consecutive zero-reset laps</li>
+              <li>0.000 error across 232 checkpoints</li>
+              <li>High-fidelity run past 282k steps</li>
+            </ul>
 
-          <ul class="beamer-list row-3">
-            <li>33 consecutive zero-reset laps</li>
-            <li>0.000 error across 232 checkpoints</li>
-            <li>High-fidelity run past 281k steps</li>
-          </ul>
+            <div class="col-graph">
+              <img src="figures/fig3_metropolis.png" alt="Multi-agent survival curves, M005 33-lap endurance, and 312-checkpoint mirror symmetry audit" />
+            </div>
+          </div>
         </div>
 
         <div class="footline">
           <span>ARCPro — Camera-Only MARL</span>
-          <span>5 / 8</span>
+          <span>5 / 9</span>
         </div>
 
         <aside class="notes">
-          Across 312 probed checkpoints, 80 legacy policies drifted left while all 232 equivariant
-          checkpoints hold exact 0.000 left-right error through the live M010 high-fidelity run.
+          <ul>
+            <li><strong>Left plot (Multi-Agent Survival):</strong> Compares episode survival across M007 dynamic traffic, M008 Stage 1 (approaching the 9,000-step / 3-minute horizon cap), Stage 2 mixed traffic, and our live M010 high-fidelity indoor DR run (past 282k steps).</li>
+            <li><strong>Top-right plot (M005 Foundation):</strong> Single-car pure-RGB baseline reached 33 consecutive laps (180k continuous steps) with zero resets before scaling to multi-agent fleets.</li>
+            <li><strong>Bottom-right plot (312-Checkpoint Forensic Audit):</strong> 80 earlier non-equivariant checkpoints suffered persistent left-drift bias; every single one of our 232 equivariant checkpoints from M005 through live M010 maintains exact 0.000 L/R error.</li>
+          </ul>
         </aside>
       </section>
 
       <!-- ============================================================
-           FRAME 7: NUREC 3DGS DIGITAL TWIN (FIG 6 METROPOLIS)
+           FRAME 7: NUREC 3DGS DIGITAL TWIN (LEFT BULLETS + RIGHT FIG 6)
            ============================================================ -->
       <section>
         <div class="frametitle">NuRec 3DGS Digital Twin</div>
         <div class="frame-progress"><div class="frame-progress-fill" style="width: 75%;"></div></div>
 
         <div class="frame-body">
-          <div class="fig-full">
-            <img src="figures/fig6_metropolis.png" alt="M009 native RTX NuRec 3DGS KL-anchored RL reward jump and progress gains" />
-          </div>
+          <div class="cols-side">
+            <ul class="beamer-list side">
+              <li>48 live 3DGS cameras</li>
+              <li><span class="alert">7.5&times;</span> reward via KL-anchored RL</li>
+              <li>SH-3 and auto-level floor ready</li>
+            </ul>
 
-          <ul class="beamer-list row-3">
-            <li>48 live 3DGS cameras</li>
-            <li><span class="alert">7.5&times;</span> reward via KL-anchored RL</li>
-            <li>SH-3 and auto-level floor ready</li>
-          </ul>
+            <div class="col-graph">
+              <img src="figures/fig6_metropolis.png" alt="M009 native RTX NuRec 3DGS KL-anchored RL reward jump and progress gains" />
+            </div>
+          </div>
         </div>
 
         <div class="footline">
           <span>ARCPro — Camera-Only MARL</span>
-          <span>6 / 8</span>
+          <span>6 / 9</span>
         </div>
 
         <aside class="notes">
-          Native Isaac Sim libnrend.so runs 48 live 3DGS cameras in 6.45 GB VRAM with zero drift.
-          36.5 minutes of KL-anchored RL improves reward 7.5x and P1 max distance 2.7x.
+          <ul>
+            <li><strong>Native RTX 3D Gaussian Splatting:</strong> Official 3DGRUT <code>.usdz</code> packager renders 16 cloned 3DGS worlds (48 live cameras) inside Isaac Sim 5.1 <code>libnrend.so</code> in 6.45 GB VRAM with +0 MB drift.</li>
+            <li><strong>Why zero-shot fails:</strong> Smooth Gaussian splats differ from procedural USD asphalt texture, shifting ResNet-18 Spatial Softmax keypoints (max |&Delta;k| = 1.48) and stalling zero-shot policies around 1.2–2.0 m.</li>
+            <li><strong>KL-anchored RL fix:</strong> 36.5 minutes (6.4k steps) of KL-anchored fine-tuning boosts mean reward 7.5&times; (116 &rarr; 867), P1 max distance 2.7&times; (1.95 &rarr; 5.21 m), and 3D hill average distance +71% while holding exact 0.000 mirror error.</li>
+            <li><strong>Real-camera scan readiness:</strong> Added automatic SH-3 degree detection (preserving glossy indoor floor reflections), RANSAC <code>--mode auto_level</code>, and a flat Z=0 indoor collision proxy.</li>
+          </ul>
         </aside>
       </section>
 
       <!-- ============================================================
-           FRAME 8: INDOOR SIM-TO-REAL HARDENING (VIDEO + FIG 7)
+           FRAME 8: INDOOR SIM-TO-REAL HARDENING (LEFT VIDEO+BULLETS | RIGHT FIG 7)
            ============================================================ -->
       <section>
         <div class="frametitle">Indoor Sim-to-Real Hardening</div>
@@ -296,17 +333,57 @@
 
         <div class="footline">
           <span>ARCPro — Camera-Only MARL</span>
-          <span>7 / 8</span>
+          <span>7 / 9</span>
         </div>
 
         <aside class="notes">
-          Indoor DR plus masking map telemetry slots 7 and 10 cuts indoor ceiling collapse from 56.2%
-          to 0.0%. KL anchoring (0.015) keeps depth braking at -1.11 through 250k steps.
+          <ul>
+            <li><strong>2&times;2 multimodal video (left):</strong> Synchronized real MARL onboard camera showing (1) Raw USD RGB, (2) Indoor Ceiling/Truss + Dark Carpet DR, (3) Stock 1.5 m modulo-256 zebra-stripe depth bug vs. our fixed 10 m clipped depth, and (4) Cosmos semantic segmentation.</li>
+            <li><strong>Root cause discovered:</strong> Probing USD champion <code>agent_1375000.pt</code> on indoor rooms revealed 56.2% emergency braking collapse triggered by overhead ceilings/trusses, plus heavy reliance on unmapped telemetry slots 7 &amp; 10 (L2 = 19.9).</li>
+            <li><strong>Indoor DR + KL anchor (right plots):</strong> Masking slots 7 &amp; 10 to 0.00 and training with indoor visual/actuator DR cut collapse to 0.0%, while KL anchoring (0.015) prevents the late-stage depth-braking erosion (&minus;0.105 unanchored vs. &minus;1.11 anchored at 250k).</li>
+          </ul>
         </aside>
       </section>
 
       <!-- ============================================================
-           FRAME 9: DEPLOYMENT AND NEXT STEPS (VIDEO + BOOKTABS TABLE)
+           FRAME 9: ARCPRO AND FUTURE ALPAMAYO (LEFT BULLETS | RIGHT FIG 8)
+           ============================================================ -->
+      <section>
+        <div class="frametitle">ARCPro and Future Alpamayo</div>
+        <div class="frame-progress"><div class="frame-progress-fill" style="width: 88.9%;"></div></div>
+
+        <div class="frame-body">
+          <div class="cols-side">
+            <ul class="beamer-list side">
+              <li>ARCPro: <span class="alert">50 Hz</span> reactive control</li>
+              <li>Alpamayo: 2B&ndash;34B semantic reasoning</li>
+              <li>Meta-actions drive our command tokens</li>
+            </ul>
+
+            <div class="col-graph">
+              <img src="figures/fig8_alpamayo_metropolis.png" alt="Dual-system integration showing NVIDIA Alpamayo as System 2 semantic reasoner above ARCPro RL as 50 Hz System 1 controller" />
+            </div>
+          </div>
+        </div>
+
+        <div class="footline">
+          <span>ARCPro — Camera-Only MARL</span>
+          <span>8 / 9</span>
+        </div>
+
+        <aside class="notes">
+          <ul>
+            <li><strong>How they differ (System 1 vs. System 2):</strong> ARCPro RL is a tiny 21k-parameter (44.8 MB ONNX) reactive controller running deterministically at <strong>50 Hz (&lt;20 ms)</strong> on a 1:10 Jetson Orin with exact 0.000 L/R mirror symmetry. NVIDIA <strong>Alpamayo</strong> (Alpamayo 1/1.5 at 10B, Alpamayo 2 Super at 34B, Edge at 2B) is a Cosmos-Reason VLM + diffusion trajectory foundation model operating at <strong>~5–10 Hz (~99 ms)</strong> on Blackwell / DRIVE Thor to produce Chain-of-Causation reasoning, meta-actions, and ~6.4 s trajectories.</li>
+            <li><strong>Why Alpamayo doesn't replace ARCPro on 1:10 fleets:</strong> Multi-billion-parameter VLAs cannot run full-rate 50 Hz closed-loop steering and emergency braking natively on a miniature Jetson Orin F1Tenth car, nor guarantee zero-bias steering symmetry by construction.</li>
+            <li><strong>Integration Path 1 — Live Hierarchical Control (zero actor rewrite):</strong> Future Alpamayo runs as a slow System-2 reasoner (offboard on the RTX PRO 6000 or onboard next-gen edge compute), interpreting signs, gestures, or ambiguous 4-way edge cases via Chain-of-Causation and sending high-level meta-actions directly into ARCPro's existing unmasked command slots: <code>turn_token</code> (slot 0), <code>go_signal</code> (slot 1), and <code>pass_cmd</code> (slot 2).</li>
+            <li><strong>Built-in safety fallback:</strong> If Alpamayo or the wireless link stalls past 100 ms, ARCPro's local 50 Hz lane-keeping, 32-bin slope-filtered depth braking, and ROS 2 watchdogs keep the robot safe without crashing.</li>
+            <li><strong>Integration Path 2 — Offline Teacher Distillation:</strong> On the upcoming 96 GB RTX PRO 6000, Alpamayo (10B–34B) can act alongside Cosmos-Transfer2.5 as an offline teacher — labeling hard long-tail yielding/overtaking rollouts and distilling those decisions into our compact 44.8 MB Jetson Orin student policy.</li>
+          </ul>
+        </aside>
+      </section>
+
+      <!-- ============================================================
+           FRAME 10: DEPLOYMENT AND NEXT STEPS (LEFT VIDEO | RIGHT TABLE+BULLETS)
            ============================================================ -->
       <section>
         <div class="frametitle">Deployment and Next Steps</div>
@@ -346,7 +423,7 @@
                   </tr>
                   <tr>
                     <td>High-fidelity MARL</td>
-                    <td>281k / 8M, 5.8 GB</td>
+                    <td>282k / 8M, 5.8 GB</td>
                     <td class="status-run">Running</td>
                   </tr>
                   <tr>
@@ -355,8 +432,8 @@
                     <td class="status-wait">Needs video</td>
                   </tr>
                   <tr>
-                    <td>Cosmos-Transfer2.5</td>
-                    <td>10 m clipped MP4s</td>
+                    <td>Cosmos + Alpamayo</td>
+                    <td>10 m MP4s / tokens</td>
                     <td class="status-wait">Needs 96 GB GPU</td>
                   </tr>
                 </tbody>
@@ -373,12 +450,17 @@
 
         <div class="footline">
           <span>ARCPro — Camera-Only MARL</span>
-          <span>8 / 8</span>
+          <span>9 / 9</span>
         </div>
 
         <aside class="notes">
-          44.8 MB opset-17 ONNX verified with 0.0 parity, mirror, and leak error alongside the 50 Hz
-          ROS 2 Ackermann controller. Next: Jetson track test, indoor scan video, and RTX PRO 6000 Cosmos run.
+          <ul>
+            <li><strong>Jetson ONNX + ROS 2 (44.8 MB, 0.0 err — Verified):</strong> Self-contained opset-17 ONNX model baking in image normalization, ResNet-18 + Spatial Softmax, mirror fusion, telemetry masking, and the 108D policy head. Verified at exact 0.0 PyTorch parity, 0.0 mirror bias, and 0.0 masked-slot leakage, ready for <code>trtexec --fp16</code> on Jetson Orin.</li>
+            <li><strong>50 Hz ROS 2 controller:</strong> Publishes <code>AckermannDriveStamped</code> matched to IsaacLab kinematics (0.68 rad max steer, 0.05 m wheel radius) with slew-rate limits, indoor speed caps, E-stop, and freshness watchdogs (150 ms camera, 100 ms depth, 200 ms odometry).</li>
+            <li><strong>High-fidelity MARL (282k / 8M, 5.8 GB — Running):</strong> Month-scale Stage 3 16&times;3 run currently live on the RTX 3060 using RTX 8 spp lighting/shadows/AO/AA, PhysX 24/8 solver iterations, KL anchor (0.015) to <code>agent_150000.pt</code>, and full indoor DR to bake long-horizon reliability without drift.</li>
+            <li><strong>Indoor 3DGS twin (SH-3, auto-level — Needs video):</strong> Once we film our real indoor circuit (including a 25–35 cm car-height pass so floor splats stay sharp), COLMAP + 3DGRUT reconstructs the room, <code>--mode auto_level</code> RANSAC-levels the floor to Z=0 while preserving SH-3 glossy reflections, and KL-RL fine-tunes directly on the flat indoor collision proxy.</li>
+            <li><strong>Cosmos + Alpamayo (10 m MP4s / tokens — Needs 96 GB GPU):</strong> Once our 96 GB RTX PRO 6000 arrives, Cosmos-Transfer2.5 (~65 GB VRAM) will relight our 10 m clipped rollouts across unseen indoor lighting/surfaces for keypoint distillation, and future Alpamayo VLA instances can run offboard as a System-2 reasoner feeding our <code>turn_token</code> / <code>go_signal</code> / <code>pass_cmd</code> interface or serving as an offline distillation teacher.</li>
+          </ul>
         </aside>
       </section>
 
@@ -476,7 +558,7 @@
       function updateNotes() {
         const slide = deck.getCurrentSlide();
         const aside = slide ? slide.querySelector("aside.notes") : null;
-        drawerBody.textContent = aside ? aside.textContent.trim().replace(/\s+/g, " ") : "";
+        drawerBody.innerHTML = aside ? aside.innerHTML.trim() : "";
       }
 
       deck.on("slidechanged", (ev) => {
@@ -498,6 +580,11 @@
             else vid.pause();
           }
         }
+      });
+
+      const fills = Array.from(document.querySelectorAll(".frame-progress-fill"));
+      fills.forEach((el, idx) => {
+        el.style.width = `${(((idx + 1) / Math.max(1, fills.length)) * 100).toFixed(2)}%`;
       });
 
       syncVideos(deck.getCurrentSlide());
