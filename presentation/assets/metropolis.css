@@ -257,8 +257,8 @@ ul.beamer-list.side li {
 }
 
 .alert {
-  color: var(--m-light-brown);
-  font-weight: 500;
+  color: var(--m-dark-teal);
+  font-weight: 400;
 }
 
 /* -------------------------------------------------------------------------
@@ -490,7 +490,7 @@ table.booktabs tbody tr + tr td {
 }
 
 .status-run {
-  color: var(--m-light-brown);
+  color: var(--m-dark-teal);
   font-weight: 500;
 }
 
@@ -510,7 +510,7 @@ table.booktabs tbody tr + tr td {
   overflow-y: auto;
   background: rgba(35, 55, 59, 0.97);
   color: #fafafa;
-  border-top: 2px solid var(--m-light-brown);
+  border-top: 2px solid var(--m-rule);
   padding: 14px 22px 16px 22px;
   font-size: 14.5px;
   line-height: 1.48;
@@ -527,7 +527,7 @@ table.booktabs tbody tr + tr td {
   justify-content: space-between;
   font-family: var(--r-code-font);
   font-size: 11px;
-  color: var(--m-light-brown);
+  color: #c7d4d7;
   margin-bottom: 8px;
 }
 
