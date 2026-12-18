@@ -296,7 +296,7 @@ def plot_nurec_metropolis(nurec: dict[str, Any], out_dir: Path) -> None:
     ax1.plot(rx / 1000.0, ry, color=M["teal"], lw=2.2, label="Mean reward (116 → 867)")
     ax1.scatter([rx[-1] / 1000.0], [ry[-1]], color=M["teal"], s=45, zorder=6)
     ax1.set(xlabel="3DGS Training Steps (thousands)", ylabel="Mean Episode Reward", xlim=(0, 6.65), ylim=(0, 1140))
-    ax1.set_title("KL-Anchored RL in Native RTX 3DGS (48 Cams)", fontsize=11.0, fontweight="bold", color=M["teal"], pad=9)
+    ax1.set_title("KL-Anchored RL in Synthetic 3DGS (48 Cams)", fontsize=11.0, fontweight="bold", color=M["teal"], pad=9)
 
     ax1_r = ax1.twinx()
     ax1_r.spines["top"].set_visible(False)
@@ -371,7 +371,7 @@ def plot_indoor_metropolis(m10: dict[str, Any], out_dir: Path) -> None:
     ax2.set_xticks(x, cats, fontsize=8.8)
     ax2.set(ylabel="Value", ylim=(0, 68))
     ax2.legend(loc="upper right", frameon=True, facecolor=M["bg"], edgecolor=M["rule"], fontsize=7.7)
-    ax2.set_title("Indoor Hardening: Before vs. After (CPU Audit)", fontsize=10.5, fontweight="bold", color=M["teal"], pad=8)
+    ax2.set_title("Indoor Sim-to-Real: Before vs. After (CPU Audit)", fontsize=10.5, fontweight="bold", color=M["teal"], pad=8)
     _save_m(fig, out_dir, "fig7_metropolis")
 
 

@@ -490,13 +490,55 @@ Please report this to https://github.com/markedjs/marked.`,e){let e=`<p>An error
 						if( /ready/.test( data.eventName ) ) {
 							// Send a message back to notify that the handshake is complete
 							window.opener.postMessage( JSON.stringify({ namespace: 'reveal-notes', type: 'connected'} ), '*' );
+							syncNotesFromPreview();
 						}
-						else if( supportedEvents.includes( data.eventName ) && currentState !== JSON.stringify( data.state ) ) {
-							dispatchStateToMainWindow( data.state );
+						else if( supportedEvents.includes( data.eventName ) ) {
+							syncNotesFromPreview();
+							if( currentState !== JSON.stringify( data.state ) ) {
+								dispatchStateToMainWindow( data.state );
+							}
 						}
 					}
 
 				} );
+
+				var lastRenderedSlideKey = '';
+				var notesSyncChannel = typeof BroadcastChannel !== 'undefined'
+					? new BroadcastChannel( 'uni-slides-arcpro-marl-notes' )
+					: null;
+
+				function renderNotesHTML( html, whitespace, isMarkdown ) {
+					if( !notes || !notesValue ) return;
+					if( html ) {
+						notes.classList.remove( 'hidden' );
+						notesValue.style.whiteSpace = whitespace || 'normal';
+						notesValue.innerHTML = isMarkdown ? marked.parse( html ) : html;
+					}
+					else {
+						notes.classList.add( 'hidden' );
+						notesValue.innerHTML = '';
+					}
+				}
+
+				function syncNotesFromPreview() {
+					if( !currentSlide || !notes || !notesValue ) return;
+					try {
+						var doc = currentSlide.contentDocument;
+						if( !doc ) return;
+						var sections = Array.from( doc.querySelectorAll( '.reveal .slides section' ) );
+						var present = doc.querySelector( '.reveal .slides section.present' );
+						if( !present ) return;
+						var idx = sections.indexOf( present );
+						var aside = present.querySelector( 'aside.notes' );
+						var html = aside ? aside.innerHTML.trim() : '';
+						var key = idx + '::' + html.length + '::' + html.slice( 0, 48 );
+						if( key !== lastRenderedSlideKey ) {
+							lastRenderedSlideKey = key;
+							renderNotesHTML( html, 'normal', false );
+						}
+					}
+					catch( err ) {}
+				}
 
 				/**
 				 * Updates the presentation in the main window to match the state
@@ -550,20 +592,11 @@ Please report this to https://github.com/markedjs/marked.`,e){let e=`<p>An error
 					// applying the same state
 					currentState = JSON.stringify( data.state );
 
-					// No need for updating the notes in case of fragment changes
-					if ( data.notes ) {
-						notes.classList.remove( 'hidden' );
-						notesValue.style.whiteSpace = data.whitespace;
-						if( data.markdown ) {
-							notesValue.innerHTML = marked.parse( data.notes );
-						}
-						else {
-							notesValue.innerHTML = data.notes;
-						}
-					}
-					else {
-						notes.classList.add( 'hidden' );
-					}
+					// Always update speaker notes cleanly on state updates
+					var stateIdx = data.state ? ( ( data.state.indexh || 0 ) + '/' + ( data.state.indexv || 0 ) ) : '';
+					var noteStr = data.notes || '';
+					lastRenderedSlideKey = stateIdx + '::' + noteStr.length + '::' + noteStr.slice( 0, 48 );
+					renderNotesHTML( noteStr, data.whitespace, data.markdown );
 
 					// Don't show lightboxes in the upcoming slide
 					const { previewVideo, previewImage, previewIframe, ...upcomingState } = data.state;
@@ -638,6 +671,34 @@ Please report this to https://github.com/markedjs/marked.`,e){let e=`<p>An error
 
 					notes = document.querySelector( '.speaker-controls-notes' );
 					notesValue = document.querySelector( '.speaker-controls-notes .value' );
+
+					if( notesSyncChannel ) {
+						notesSyncChannel.addEventListener( 'message', function( ev ) {
+							var msg = ev.data;
+							if( !msg ) return;
+							if( typeof msg.notes === 'string' && msg.state ) {
+								var key = ( msg.state.indexh || 0 ) + '/' + ( msg.state.indexv || 0 ) + '::' + msg.notes.length + '::' + msg.notes.slice( 0, 48 );
+								lastRenderedSlideKey = key;
+								renderNotesHTML( msg.notes, 'normal', false );
+							}
+							if( msg.state && msg.source === 'main' ) {
+								var upState = Object.assign( {}, msg.state );
+								delete upState.previewVideo;
+								delete upState.previewImage;
+								delete upState.previewIframe;
+								if( currentSlide && currentSlide.contentWindow ) {
+									currentSlide.contentWindow.postMessage( JSON.stringify({ method: 'setState', args: [ msg.state ] }), '*' );
+								}
+								if( upcomingSlide && upcomingSlide.contentWindow ) {
+									upcomingSlide.contentWindow.postMessage( JSON.stringify({ method: 'setState', args: [ upState ] }), '*' );
+									upcomingSlide.contentWindow.postMessage( JSON.stringify({ method: 'next' }), '*' );
+								}
+							}
+						} );
+					}
+
+					setInterval( syncNotesFromPreview, 200 );
+					syncNotesFromPreview();
 
 				}
 

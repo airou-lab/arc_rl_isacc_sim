@@ -103,13 +103,13 @@
 \end{frame}
 
 % -----------------------------------------------------------------------------
-\begin{frame}{NuRec 3DGS Digital Twin}
+\begin{frame}{Synthetic NuRec 3DGS Prototype}
   \begin{columns}[c]
     \column{0.25\textwidth}
       \begin{itemize}
-        \item 48 live 3DGS cameras
+        \item Synthetic USD track in 3DGS
         \item 7.5$\times$ reward via KL-anchored RL
-        \item SH-3 and auto-level floor ready
+        \item Real digital twin: future work
       \end{itemize}
     \column{0.73\textwidth}
       \includegraphics[width=\textwidth]{figures/fig6_metropolis.png}
@@ -117,7 +117,7 @@
 \end{frame}
 
 % -----------------------------------------------------------------------------
-\begin{frame}{Indoor Sim-to-Real Hardening}
+\begin{frame}{Indoor Sim-to-Real Adaptation}
   \begin{columns}[c]
     \column{0.44\textwidth}
       \href{run:clips/sim2real_multimodal.mp4}{\includegraphics[width=0.88\textwidth]{assets/sim2real_poster.jpg}}
@@ -163,7 +163,7 @@
           \midrule
           Jetson ONNX + ROS 2 & 44.8 MB, 0.0 err & Verified \\
           High-fidelity MARL & 282k / 8M, 5.8 GB & Running \\
-          Indoor 3DGS twin & SH-3, auto-level & Needs video \\
+          Real 3DGS digital twin & Importer ready & Future work \\
           Cosmos + Alpamayo & 10\,m MP4s / tokens & Needs 96 GB GPU \\
           \bottomrule
         \end{tabular}
@@ -176,7 +176,7 @@
   \end{columns}
   \note[item]{Jetson ONNX + ROS 2: 44.8 MB opset-17 export verified at 0.0 parity/mirror/leak; compiles via trtexec --fp16 for 50 Hz AckermannDriveStamped with sensor watchdogs and E-stop.}
   \note[item]{High-fidelity MARL: Live 16x3 Stage 3 run using RTX 8 spp, PhysX 24/8, KL anchor 0.015, and indoor DR toward 8M steps.}
-  \note[item]{Indoor 3DGS twin: Film physical track (including 25-35 cm car-height pass) -> COLMAP/3DGRUT -> RANSAC auto-level + SH-3 glossy reflections -> KL-RL on flat Z=0 proxy.}
+  \note[item]{Real 3DGS digital twin (Future work): Not yet built; only the synthetic track prototype and converter scripts exist today. Future work films the physical room -> COLMAP/3DGRUT -> RANSAC auto-level + SH-3 -> KL-RL on flat Z=0 proxy.}
   \note[item]{Cosmos + Alpamayo: On 96 GB RTX PRO 6000, Cosmos-Transfer2.5 (~65 GB VRAM) relights 10 m MP4 rollouts and Alpamayo acts as a System-2 reasoner or offline distillation teacher.}
 \end{frame}
 

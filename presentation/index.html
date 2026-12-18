@@ -6,7 +6,7 @@
   <title>ARCPro — Camera-Only Multi-Agent Autonomous Driving</title>
   <link rel="stylesheet" href="assets/reveal/reset.css" />
   <link rel="stylesheet" href="assets/reveal/reveal.css" />
-  <link rel="stylesheet" href="assets/metropolis.css" />
+  <link rel="stylesheet" href="assets/metropolis.css?v=3" />
 </head>
 <body>
   <div class="reveal">
@@ -268,22 +268,22 @@
       </section>
 
       <!-- ============================================================
-           FRAME 7: NUREC 3DGS DIGITAL TWIN (LEFT BULLETS + RIGHT FIG 6)
+           FRAME 7: SYNTHETIC NUREC 3DGS PROTOTYPE (LEFT BULLETS + RIGHT FIG 6)
            ============================================================ -->
       <section>
-        <div class="frametitle">NuRec 3DGS Digital Twin</div>
+        <div class="frametitle">Synthetic NuRec 3DGS Prototype</div>
         <div class="frame-progress"><div class="frame-progress-fill" style="width: 75%;"></div></div>
 
         <div class="frame-body">
           <div class="cols-side">
             <ul class="beamer-list side">
-              <li>48 live 3DGS cameras</li>
+              <li>Synthetic USD track in 3DGS</li>
               <li>7.5&times; reward via KL-anchored RL</li>
-              <li>SH-3 and auto-level floor ready</li>
+              <li>Real digital twin: future work</li>
             </ul>
 
             <div class="col-graph">
-              <img src="figures/fig6_metropolis.png" alt="M009 native RTX NuRec 3DGS KL-anchored RL reward jump and progress gains" />
+              <img src="figures/fig6_metropolis.png?v=3" alt="M009 synthetic NuRec 3DGS KL-anchored RL reward jump and progress gains" />
             </div>
           </div>
         </div>
@@ -295,19 +295,19 @@
 
         <aside class="notes">
           <ul>
-            <li><strong>Native RTX 3D Gaussian Splatting:</strong> Official 3DGRUT <code>.usdz</code> packager renders 16 cloned 3DGS worlds (48 live cameras) inside Isaac Sim 5.1 <code>libnrend.so</code> in 6.45 GB VRAM with +0 MB drift.</li>
+            <li><strong>Synthetic proof-of-concept (not a real digital twin yet):</strong> We synthesized a 3DGS <code>.usdz</code> directly from our virtual USD track geometry (<code>track_boundaries_1x.npz</code>) to test Isaac Sim 5.1's native RTX renderer (<code>libnrend.so</code>, 16 cloned worlds, 48 live cameras, 6.45 GB VRAM, +0 MB drift).</li>
             <li><strong>Why zero-shot fails:</strong> Smooth Gaussian splats differ from procedural USD asphalt texture, shifting ResNet-18 Spatial Softmax keypoints (max |&Delta;k| = 1.48) and stalling zero-shot policies around 1.2–2.0 m.</li>
             <li><strong>KL-anchored RL fix:</strong> 36.5 minutes (6.4k steps) of KL-anchored fine-tuning boosts mean reward 7.5&times; (116 &rarr; 867), P1 max distance 2.7&times; (1.95 &rarr; 5.21 m), and 3D hill average distance +71% while holding exact 0.000 mirror error.</li>
-            <li><strong>Real-camera scan readiness:</strong> Added automatic SH-3 degree detection (preserving glossy indoor floor reflections), RANSAC <code>--mode auto_level</code>, and a flat Z=0 indoor collision proxy.</li>
+            <li><strong>Future work &mdash; real physical digital twin:</strong> We have not yet built a real-world digital twin; once we film the physical lab track, our prepared COLMAP + 3DGRUT importer (SH-3 support, RANSAC <code>--mode auto_level</code>, and flat Z=0 proxy) will ingest that scan.</li>
           </ul>
         </aside>
       </section>
 
       <!-- ============================================================
-           FRAME 8: INDOOR SIM-TO-REAL HARDENING (LEFT VIDEO+BULLETS | RIGHT FIG 7)
+           FRAME 8: INDOOR SIM-TO-REAL ADAPTATION (LEFT VIDEO+BULLETS | RIGHT FIG 7)
            ============================================================ -->
       <section>
-        <div class="frametitle">Indoor Sim-to-Real Hardening</div>
+        <div class="frametitle">Indoor Sim-to-Real Adaptation</div>
         <div class="frame-progress"><div class="frame-progress-fill" style="width: 87.5%;"></div></div>
 
         <div class="frame-body">
@@ -326,7 +326,7 @@
             </div>
 
             <div class="col-graph">
-              <img src="figures/fig7_metropolis.png" alt="KL anchor preventing long-horizon depth braking drift and indoor hardening audit bars" />
+              <img src="figures/fig7_metropolis.png?v=3" alt="KL anchor preventing long-horizon depth braking drift and indoor sim-to-real audit bars" />
             </div>
           </div>
         </div>
@@ -427,9 +427,9 @@
                     <td class="status-run">Running</td>
                   </tr>
                   <tr>
-                    <td>Indoor 3DGS twin</td>
-                    <td>SH-3, auto-level</td>
-                    <td class="status-wait">Needs video</td>
+                    <td>Real 3DGS digital twin</td>
+                    <td>Importer ready</td>
+                    <td class="status-wait">Future work</td>
                   </tr>
                   <tr>
                     <td>Cosmos + Alpamayo</td>
@@ -458,7 +458,7 @@
             <li><strong>Jetson ONNX + ROS 2 (44.8 MB, 0.0 err — Verified):</strong> Self-contained opset-17 ONNX model baking in image normalization, ResNet-18 + Spatial Softmax, mirror fusion, telemetry masking, and the 108D policy head. Verified at exact 0.0 PyTorch parity, 0.0 mirror bias, and 0.0 masked-slot leakage, ready for <code>trtexec --fp16</code> on Jetson Orin.</li>
             <li><strong>50 Hz ROS 2 controller:</strong> Publishes <code>AckermannDriveStamped</code> matched to IsaacLab kinematics (0.68 rad max steer, 0.05 m wheel radius) with slew-rate limits, indoor speed caps, E-stop, and freshness watchdogs (150 ms camera, 100 ms depth, 200 ms odometry).</li>
             <li><strong>High-fidelity MARL (282k / 8M, 5.8 GB — Running):</strong> Month-scale Stage 3 16&times;3 run currently live on the RTX 3060 using RTX 8 spp lighting/shadows/AO/AA, PhysX 24/8 solver iterations, KL anchor (0.015) to <code>agent_150000.pt</code>, and full indoor DR to bake long-horizon reliability without drift.</li>
-            <li><strong>Indoor 3DGS twin (SH-3, auto-level — Needs video):</strong> Once we film our real indoor circuit (including a 25–35 cm car-height pass so floor splats stay sharp), COLMAP + 3DGRUT reconstructs the room, <code>--mode auto_level</code> RANSAC-levels the floor to Z=0 while preserving SH-3 glossy reflections, and KL-RL fine-tunes directly on the flat indoor collision proxy.</li>
+            <li><strong>Real 3DGS digital twin (Importer ready — Future work):</strong> We have not yet built a real physical digital twin; only the synthetic track prototype and converter scripts exist today. As future work, filming our real indoor track (including a 25–35 cm car-height pass) will feed COLMAP + 3DGRUT, RANSAC <code>--mode auto_level</code>, and SH-3 glossy reflection import on the flat Z=0 proxy.</li>
             <li><strong>Cosmos + Alpamayo (10 m MP4s / tokens — Needs 96 GB GPU):</strong> Once our 96 GB RTX PRO 6000 arrives, Cosmos-Transfer2.5 (~65 GB VRAM) will relight our 10 m clipped rollouts across unseen indoor lighting/surfaces for keypoint distillation, and future Alpamayo VLA instances can run offboard as a System-2 reasoner feeding our <code>turn_token</code> / <code>go_signal</code> / <code>pass_cmd</code> interface or serving as an offline distillation teacher.</li>
           </ul>
         </aside>
@@ -475,8 +475,8 @@
     <div id="notes-drawer-body"></div>
   </div>
 
-  <script src="assets/reveal/reveal.js"></script>
-  <script src="assets/reveal/notes.js"></script>
+  <script src="assets/reveal/reveal.js?v=3"></script>
+  <script src="assets/reveal/notes.js?v=3"></script>
   <script>
     const deck = new Reveal({
       width: 1280,
@@ -650,6 +650,8 @@
       });
       deck.on("fragmentshown", () => handleSlideUpdate(deck.getCurrentSlide()));
       deck.on("fragmenthidden", () => handleSlideUpdate(deck.getCurrentSlide()));
+      deck.on("overviewhidden", () => handleSlideUpdate(deck.getCurrentSlide()));
+      window.addEventListener("hashchange", () => setTimeout(() => handleSlideUpdate(deck.getCurrentSlide()), 0));
 
       if (syncChannel) {
         syncChannel.addEventListener("message", (event) => {
