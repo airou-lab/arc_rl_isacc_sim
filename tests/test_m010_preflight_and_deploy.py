@@ -389,6 +389,7 @@ def test_high_fidelity_month_scale_training_preset(monkeypatch):
         assert len(fp.read().splitlines()) < 360
 
     monkeypatch.delenv("ARCPRO_HIGH_FIDELITY", raising=False)
+    monkeypatch.delenv("ARCPRO_INDOOR_MIMIC_ENV", raising=False)
     assert tp.is_high_fidelity_enabled() is False
     assert tp.get_physx_solver_iterations() == (16, 4)
 
@@ -396,12 +397,14 @@ def test_high_fidelity_month_scale_training_preset(monkeypatch):
     ns_off = p.parse_args(["--num_agents", "3", "--marl_stage", "3"])
     assert ns_off.high_fidelity is False
     assert tp.apply_high_fidelity_env(ns_off) is False
+    assert os.environ.get("ARCPRO_INDOOR_MIMIC_ENV") is None
     cfg_off = {"rollouts": 64, "learning_epochs": 8, "mini_batches": 16, "kl_threshold": 0.016, "kl_anchor_coef": 0.0, "learning_rate": 3e-4}
     assert tp.apply_high_fidelity_ppo_cfg(cfg_off, ns_off) == 64
 
     ns_on = p.parse_args(["--num_agents", "3", "--marl_stage", "3", "--high_fidelity"])
     assert tp.apply_high_fidelity_env(ns_on) is True
     assert tp.is_high_fidelity_enabled() is True
+    assert os.environ.get("ARCPRO_INDOOR_MIMIC_ENV") == "1"
     assert tp.get_physx_solver_iterations() == (24, 8)
     assert ns_on.indoor_sim2real is True
     assert ns_on.learning_rate == pytest.approx(1e-4)

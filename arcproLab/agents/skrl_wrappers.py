@@ -32,7 +32,7 @@ except ImportError:
         TELEMETRY_MIRROR_SIGNS = (
             -1.0,
             1.0,
-            1.0,
+            -1.0,
             1.0,
             -1.0,
             -1.0,

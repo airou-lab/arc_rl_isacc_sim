@@ -119,7 +119,7 @@ TELEMETRY_NAMES: Tuple[str, ...] = (
 TELEMETRY_MIRROR_SIGNS: Tuple[float, ...] = (
     -1.0,  # 0: turn_token
     1.0,  # 1: go_signal
-    1.0,  # 2: goal_dist
+    -1.0,  # 2: goal_dist / Stage 3 odd-parity pass_cmd (+1=pass left, -1=return right)
     1.0,  # 3: speed
     -1.0,  # 4: yaw_rate
     -1.0,  # 5: prev_steer

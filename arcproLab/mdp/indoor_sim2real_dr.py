@@ -106,7 +106,8 @@ def apply_indoor_visual_dr(
     xx = torch.linspace(-1.0, 1.0, W, device=dev, dtype=dtype).view(1, 1, 1, W)
     is_sky = (yy < 0.45) & ((c_max - c_min) < 0.08) & (c_mean > 0.65)
 
-    p_ceil = _rand((B, 1, 1, 1), dev, dtype, generator) < c.ceiling_prob
+    ceil_prob = 0.0 if (cfg is None and _env_flag("ARCPRO_INDOOR_MIMIC_ENV", False)) else c.ceiling_prob
+    p_ceil = _rand((B, 1, 1, 1), dev, dtype, generator) < ceil_prob
     if bool(p_ceil.any().item()):
         u = _rand((B, 8, 1, 1), dev, dtype, generator)
         wall_lo = 0.08 + 0.24 * u[:, 0:1]

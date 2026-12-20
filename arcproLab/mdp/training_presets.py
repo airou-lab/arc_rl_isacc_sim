@@ -63,19 +63,27 @@ def configure_rtx_high_fidelity_settings(carb_settings: Any = None) -> dict[str,
 
 
 def add_high_fidelity_cli_arg(parser: Any) -> Any:
-    """Attach opt-in `--high_fidelity` month-scale training preset flag."""
+    """Attach opt-in `--high_fidelity` month-scale training preset and `--indoor_mimic_env` flags."""
     parser.add_argument(
         "--high_fidelity", "--high-fidelity", dest="high_fidelity", action="store_true", default=False,
         help="Month-scale max-fidelity preset (RTX 8spp/shadows/AA, PhysX 24/8 iters, rollouts=128, lr=1e-4, kl_coef=0.015, indoor DR).",
+    )
+    parser.add_argument(
+        "--indoor_mimic_env", "--indoor-mimic-env", dest="indoor_mimic_env", action="store_true", default=False,
+        help="Spawn visual-only 3D indoor mimic hall enclosure + HDRI dome around the USD track.",
     )
     return parser
 
 
 def apply_high_fidelity_env(args_cli: Any) -> bool:
-    """Export `ARCPRO_HIGH_FIDELITY=1` and auto-enable full indoor sim2real DR when `--high_fidelity` is set."""
+    """Export `ARCPRO_HIGH_FIDELITY=1` / `ARCPRO_INDOOR_MIMIC_ENV=1` and auto-enable indoor sim2real DR."""
     if not bool(getattr(args_cli, "high_fidelity", False)):
+        if bool(getattr(args_cli, "indoor_mimic_env", False)):
+            os.environ["ARCPRO_INDOOR_MIMIC_ENV"] = "1"
         return False
     os.environ["ARCPRO_HIGH_FIDELITY"] = "1"
+    args_cli.indoor_mimic_env = True
+    os.environ["ARCPRO_INDOOR_MIMIC_ENV"] = "1"
     if not bool(getattr(args_cli, "indoor_sim2real", False)):
         args_cli.indoor_sim2real = True
     if float(getattr(args_cli, "learning_rate", 3e-4)) == 3e-4:

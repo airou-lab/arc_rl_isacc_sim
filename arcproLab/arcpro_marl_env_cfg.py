@@ -66,6 +66,7 @@ except (ModuleNotFoundError, ImportError):
         DistantLightCfg = _StubCfg
         DomeLightCfg = _StubCfg
         GroundPlaneCfg = _StubCfg
+        CuboidCfg = _StubCfg
         PreviewSurfaceCfg = _StubCfg
         CollisionPropertiesCfg = _StubCfg
         RigidBodyPropertiesCfg = _StubCfg
@@ -227,6 +228,7 @@ class ARCProMARLEnvCfg(DirectMARLEnvCfg):
     track_visual_usd: str = field(default_factory=lambda: _env_str("ARCPRO_TRACK_VISUAL_USD", ""))
     track_nurec_align_json: str = field(default_factory=lambda: _env_str("ARCPRO_NUREC_ALIGN_JSON", ""))
     enable_light_dr: bool = field(default_factory=lambda: _env_bool("ARCPRO_ENABLE_LIGHT_DR", False))
+    indoor_mimic_env: bool = field(default_factory=lambda: _env_bool("ARCPRO_INDOOR_MIMIC_ENV", False))
     extra_camera_data_types: tuple[str, ...] = ()
     use_server: bool = True
     unarbitrated_prob: float = field(default_factory=lambda: _env_float("ARCPRO_UNARBITRATED_PROB", 0.0))
@@ -247,6 +249,7 @@ class ARCProMARLEnvCfg(DirectMARLEnvCfg):
         self.track_visual_usd = (self.track_visual_usd or "").strip()
         self.track_nurec_align_json = (self.track_nurec_align_json or "").strip()
         self.enable_light_dr = bool(self.enable_light_dr)
+        self.indoor_mimic_env = bool(self.indoor_mimic_env)
         self.extra_camera_data_types = tuple(
             str(d).strip() for d in (self.extra_camera_data_types or ()) if str(d).strip()
         )

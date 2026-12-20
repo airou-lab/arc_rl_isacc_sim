@@ -570,14 +570,16 @@ def test_stage3_odd_parity_pass_steering_and_gated_launch():
     assert float(r_partial[0, 0].item()) > float(r_ram[0, 0].item()) + 0.25
     assert float(r_ram[0, 0].item()) > float(r_park[0, 0].item()) + 0.50
 
-    # Verify arcpro_marl_env routes -pass_cmd into odd-parity slot 0 while preserving <450 LOC
+    # Verify arcpro_marl_env keeps slot 0 pure turn_tokens (no -pass_cmd overwrite) while preserving <450 LOC
     env_path = os.path.join(ARCPRO_LAB_DIR, "arcpro_marl_env.py")
     with open(env_path, "r", encoding="utf-8") as fp:
         env_src = fp.read()
-    assert "eff_turn_tokens = torch.where(pass_cmd != 0.0, -pass_cmd, turn_tokens)" in env_src
+    assert "eff_turn_tokens" not in env_src
+    assert "[turn_tokens, self._go_signal, pass_cmd," in env_src
     assert len(env_src.splitlines()) < 450
+    assert TELEMETRY_MIRROR_SIGNS[2] == -1.0
 
-    # Verify equivariant ARCProActor preserves exact mirror symmetry AND non-zero steering authority on (slot0=-pass_cmd, slot2=pass_cmd)
+    # Verify equivariant ARCProActor preserves exact mirror symmetry AND direct odd-parity steering on slot 2 alone
     torch.manual_seed(7)
     obs_space = gym.spaces.Box(low=-float("inf"), high=float("inf"), shape=(25132,))
     act_space = gym.spaces.Box(low=-1.0, high=1.0, shape=(2,))
@@ -590,14 +592,21 @@ def test_stage3_odd_parity_pass_steering_and_gated_launch():
     depth_obs = torch.zeros((1, 32), dtype=torch.float32)
     depth_obs[:, 13:19] = 0.85
 
-    tel_even_only = torch.zeros((1, 12), dtype=torch.float32)
-    tel_even_only[0, 1], tel_even_only[0, 2] = 1.0, 1.0  # slot0=0, slot2=+1 (even only -> 0 steer on symmetric frame)
-    mu_even = actor.forward_from_image(img_sym, tel_even_only, depth_bins=depth_obs)
-    assert abs(float(mu_even[0, 0].item())) < 1e-6
+    with torch.no_grad():
+        actor.policy_head[0].weight[:, 66].normal_(0.0, 0.5)
+        actor.policy_head[-1].weight.mul_(10.0)
+    tel_neutral = torch.zeros((1, 12), dtype=torch.float32)
+    tel_neutral[0, 1] = 1.0  # go_signal=1, slot0=0, slot2=0 -> 0 steer on symmetric frame
+    mu_neutral = actor.forward_from_image(img_sym, tel_neutral, depth_bins=depth_obs)
+    assert abs(float(mu_neutral[0, 0].item())) < 1e-6
 
-    tel_pass_left = tel_even_only.clone()
-    tel_pass_left[0, 0] = -1.0  # odd-parity slot 0 = -pass_cmd
+    tel_pass_left = tel_neutral.clone()
+    tel_pass_left[0, 2] = 1.0  # odd-parity slot 2 = pass_cmd (+1 = PASS_LEFT) with slot 0 untouched
+    tel_pass_right = tel_neutral.clone()
+    tel_pass_right[0, 2] = -1.0  # odd-parity slot 2 = pass_cmd (-1 = PASS_RETURNING)
     mu_pl = actor.forward_from_image(img_sym, tel_pass_left, depth_bins=depth_obs)
+    mu_pr = actor.forward_from_image(img_sym, tel_pass_right, depth_bins=depth_obs)
     mu_pl_mir = actor.forward_from_image(img_flip, tel_pass_left * tel_signs, depth_bins=torch.flip(depth_obs, dims=[-1]))
-    assert abs(float(mu_pl[0, 0].item())) > 1e-3, "Odd-parity slot 0 must unlock direct steering authority"
+    assert abs(float(mu_pl[0, 0].item())) > 1e-3, "Odd-parity slot 2 (pass_cmd) must unlock direct steering authority"
+    assert float(mu_pr[0, 0].item()) == pytest.approx(-float(mu_pl[0, 0].item()), abs=1e-5)
     assert float((mu_pl_mir - act_signs * mu_pl).abs().max().item()) < 1e-5

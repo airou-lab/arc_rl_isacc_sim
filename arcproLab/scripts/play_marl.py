@@ -43,6 +43,7 @@ def build_arg_parser(include_app_launcher: bool = True) -> argparse.ArgumentPars
     parser.add_argument("--max_steps", "--max-steps", dest="max_steps", type=int, default=None, help="Optional step limit.")
     parser.add_argument("--vision_mode", "--vision-mode", dest="vision_mode", type=str, default="rgb", choices=["rgb", "yuv"])
     parser.add_argument("--enable_depth", "--enable-depth", dest="enable_depth", action=argparse.BooleanOptionalAction, default=True)
+    parser.add_argument("--indoor_mimic_env", "--indoor-mimic-env", dest="indoor_mimic_env", action="store_true", default=False, help="Enable 3D indoor mimic hall.")
     add_nurec_cli_args = _import_nurec()[0]
     add_nurec_cli_args(parser)
     if include_app_launcher:
@@ -180,6 +181,8 @@ def main(argv: Sequence[str] | None = None) -> int:
         ("ARCPRO_MARL_STAGE", str(args_cli.marl_stage)), ("ARCPRO_UNARBITRATED_PROB", "1.0" if args_cli.unarbitrated else "0.0"),
     ):
         os.environ[k] = v
+    if args_cli.indoor_mimic_env:
+        os.environ["ARCPRO_INDOOR_MIMIC_ENV"] = "1"
     _, apply_nurec_cli_env, configure_rtx_nurec_settings = _import_nurec()
     nurec_active = apply_nurec_cli_env(args_cli, ROOT_DIR)
     from isaaclab.app import AppLauncher

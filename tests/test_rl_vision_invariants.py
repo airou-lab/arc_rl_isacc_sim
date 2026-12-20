@@ -85,7 +85,7 @@ def test_actor_reflection_equivariance_and_zero_symmetric_steer():
         # Verify centered_sym with neutral symmetric telemetry outputs mu_steer == 0.0 (< 1e-6)
         tel_neutral = torch.zeros((1, 12), dtype=torch.float32)
         tel_neutral[0, 1] = 1.0  # go_signal
-        tel_neutral[0, 2] = 5.0  # goal_dist
+        tel_neutral[0, 2] = 0.0  # pass_cmd (odd-parity; 0.0 = neutral)
         tel_neutral[0, 3] = 0.50  # speed
         img_sym = synthesize_road_image("centered_sym", device="cpu")
         mu_sym = actor.forward_from_image(img_sym, tel_neutral)

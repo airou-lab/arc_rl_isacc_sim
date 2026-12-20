@@ -22,6 +22,7 @@ try:
     from arcproLab.arcpro_marl_env_cfg import AGENT_CHASSIS_COLORS, ARCProMARLEnvCfg, build_marl_camera_data_types, build_marl_track_spawns
     from arcproLab.mdp.curriculum_config import get_lookahead_distance
     from arcproLab.mdp.go_signal_manager import GoSignalManager
+    from arcproLab.mdp.indoor_mimic_env import build_indoor_dome_light_cfg, randomize_indoor_mimic_materials, spawn_indoor_mimic_env
     from arcproLab.mdp.intersection_adapter import IntersectionAdapter
     from arcproLab.mdp.marl_fleet_core import build_marl_critic_state, compute_marl_fleet_metrics, sample_conflict_free_marl_spawns
     from arcproLab.mdp.marl_rewards import OvertakeStateMachine, compute_marl_step_dones, compute_marl_step_rewards
@@ -33,6 +34,7 @@ except ImportError:
     from arcpro_marl_env_cfg import AGENT_CHASSIS_COLORS, ARCProMARLEnvCfg, build_marl_camera_data_types, build_marl_track_spawns
     from mdp.curriculum_config import get_lookahead_distance
     from mdp.go_signal_manager import GoSignalManager
+    from mdp.indoor_mimic_env import build_indoor_dome_light_cfg, randomize_indoor_mimic_materials, spawn_indoor_mimic_env
     from mdp.intersection_adapter import IntersectionAdapter
     from mdp.marl_fleet_core import build_marl_critic_state, compute_marl_fleet_metrics, sample_conflict_free_marl_spawns
     from mdp.marl_rewards import OvertakeStateMachine, compute_marl_step_dones, compute_marl_step_rewards
@@ -124,20 +126,17 @@ class ARCProDirectMARLEnv(DirectMARLEnv):
     def _setup_scene(self) -> None:
         for path, cfg_obj, kw in (
             ("/World/light", sim_utils.DistantLightCfg(intensity=1500.0, color=(1.0, 1.0, 1.0)), {}),
-            ("/World/domeLight", sim_utils.DomeLightCfg(intensity=600.0, color=(0.98, 0.96, 0.94)), {}),
+            ("/World/domeLight", build_indoor_dome_light_cfg(sim_utils, self.cfg.indoor_mimic_env), {}),
             ("/World/defaultGroundPlane", sim_utils.GroundPlaneCfg(size=(800.0, 800.0)), {"translation": (0.0, 0.0, -0.50)}),
             *build_marl_track_spawns(self.cfg, self.scene.env_regex_ns),
         ):
             cfg_obj.func(path, cfg_obj, **kw)
         if not self.scene.stage.GetPrimAtPath("/World/Looks").IsValid():
             sim_utils.create_prim("/World/Looks", "Scope", stage=self.scene.stage)
+        spawn_indoor_mimic_env(self.scene, self.cfg)
         for i in range(int(self.cfg.num_agents)):
-            self.scene.articulations[f"robot_{i}"] = Articulation(self.cfg.robot_cfg.replace(
-                prim_path=f"{self.scene.env_regex_ns}/Robot_{i}",
-                init_state=self.cfg.robot_cfg.init_state.replace(pos=(-16.20, 5.50 - 2.0 * float(i), 0.15), rot=(0.7071, 0.0, 0.0, -0.7071)),
-            ))
-            mat_path = f"/World/Looks/AgentChassisMat_{i}"
-            mat_cfg = sim_utils.PreviewSurfaceCfg(diffuse_color=AGENT_CHASSIS_COLORS[i % len(AGENT_CHASSIS_COLORS)], roughness=0.45, metallic=0.1)
+            self.scene.articulations[f"robot_{i}"] = Articulation(self.cfg.robot_cfg.replace(prim_path=f"{self.scene.env_regex_ns}/Robot_{i}", init_state=self.cfg.robot_cfg.init_state.replace(pos=(-16.20, 5.50 - 2.0 * float(i), 0.15), rot=(0.7071, 0.0, 0.0, -0.7071))))
+            mat_path, mat_cfg = f"/World/Looks/AgentChassisMat_{i}", sim_utils.PreviewSurfaceCfg(diffuse_color=AGENT_CHASSIS_COLORS[i % len(AGENT_CHASSIS_COLORS)], roughness=0.45, metallic=0.1)
             mat_cfg.func(mat_path, mat_cfg)
             sim_utils.bind_visual_material(f"{self.scene.env_prim_paths[0]}/Robot_{i}/Chassis", mat_path, stronger_than_descendants=True)
             deck_cfg = sim_utils.CuboidCfg(size=(0.26, 0.16, 0.090), visual_material=mat_cfg)
@@ -146,10 +145,9 @@ class ARCProDirectMARLEnv(DirectMARLEnv):
             self.scene.sensors[f"contact_forces_{i}"] = ContactSensor(ContactSensorCfg(prim_path=chassis, update_period=0.0, history_length=3, debug_vis=False))
             self.scene.sensors[f"ground_contact_{i}"] = ContactSensor(ContactSensorCfg(prim_path=chassis, filter_prim_paths_expr=["/World/defaultGroundPlane"], update_period=0.0, history_length=3, debug_vis=False))
             if self.cfg.enable_cameras:
-                d_types = build_marl_camera_data_types(self.cfg)
                 self.scene.sensors[f"tiled_camera_{i}"] = TiledCamera(TiledCameraCfg(
-                    prim_path=f"{chassis}/CameraSensor", update_period=0.0, width=224, height=224, data_types=d_types, depth_clipping_behavior="max",
-                    spawn=sim_utils.PinholeCameraCfg(horizontal_aperture=6.06, focal_length=1.93, clipping_range=(0.05, 10.0)),
+                    prim_path=f"{chassis}/CameraSensor", update_period=0.0, width=224, height=224, data_types=build_marl_camera_data_types(self.cfg), depth_clipping_behavior="max",
+                    spawn=sim_utils.PinholeCameraCfg(horizontal_aperture=6.06, focal_length=1.93, clipping_range=(0.05, 70.0 if self.cfg.indoor_mimic_env else 10.0)),
                     offset=TiledCameraCfg.OffsetCfg(pos=(0.22, 0.0, 0.18), rot=(0.9914, 0.0, 0.1305, 0.0), convention="world"),
                 ))
         self.scene.clone_environments(copy_from_source=False)
@@ -273,8 +271,7 @@ class ARCProDirectMARLEnv(DirectMARLEnv):
         pass_cmd = self._overtake_out["pass_cmd"] if (step_fsm and int(self.cfg.marl_stage) >= 3 and self._overtake_out) else torch.zeros_like(self._go_signal)
         if step_fsm and int(self.cfg.marl_stage) >= 3 and self._overtake_out:
             fleet["pass_corridor_clear"] = self._overtake_out["pass_corridor_clear"]
-        eff_turn_tokens = torch.where(pass_cmd != 0.0, -pass_cmd, turn_tokens)
-        self._tel_12d = torch.nan_to_num(torch.stack([eff_turn_tokens, self._go_signal, pass_cmd, tel_speed, yaw_rate, self._eff_actions[..., 0], self._eff_actions[..., 1], lat_vel_b, lat_err, head_err, look_kappa, self._distance], dim=-1), nan=0.0, posinf=0.0, neginf=0.0)
+        self._tel_12d = torch.nan_to_num(torch.stack([turn_tokens, self._go_signal, pass_cmd, tel_speed, yaw_rate, self._eff_actions[..., 0], self._eff_actions[..., 1], lat_vel_b, lat_err, head_err, look_kappa, self._distance], dim=-1), nan=0.0, posinf=0.0, neginf=0.0)
         self._critic_24d, self._fleet_metrics = build_marl_critic_state(self._tel_12d, fleet), fleet
         self._step_cache = {"pos_en": pos_en, "phys_yaw": phys_yaw, "tel_speed": tel_speed, "fwd_speed": fwd_speed, "s_m": s_m, "lat_err": lat_err, "head_err": head_err, "kappa": kappa, "look_kappa": look_kappa, "dist_y": dist_y, "dist_w": dist_w, "dist_g": dist_g, "turn_tokens": turn_tokens, "just_exited": just_exited, "ground_force": ground_force, "cam_vis": cam_vis, "clear_5m": clear_5m, "wp_idx": wp_idx, "in_sb_app": in_sb_app}
 
@@ -373,6 +370,8 @@ class ARCProDirectMARLEnv(DirectMARLEnv):
         if self.cfg.enable_light_dr:
             from mdp.visual_dr import apply_stage_light_dr
             apply_stage_light_dr(self.scene.stage)
+            if self.cfg.indoor_mimic_env:
+                randomize_indoor_mimic_materials(self.scene.stage)
         spawns = sample_conflict_free_marl_spawns(graph=self.graph, num_envs=int(ids.numel()), num_agents=int(self.cfg.num_agents), stage=int(self.cfg.marl_stage), device=self.device)
         self._write_fleet_poses_and_reset_state(ids, spawns["pos_local"], spawns["quat_wxyz"], spawns["edge_ids"], spawns["route_ids"], spawns["mission_tokens"], spawns["is_stalled_lead"])
 
