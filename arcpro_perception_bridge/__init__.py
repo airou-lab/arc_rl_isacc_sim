@@ -47,6 +47,19 @@ from .ros2_policy_node import (
     decode_ros_depth_image,
     decode_ros_image_rgb,
 )
+from .sysid_step_logger import (
+    ROS2_SYSID_AVAILABLE,
+    ROS2_SYSID_TOPICS,
+    SYSID_CSV_COLUMNS,
+    SYSID_PROTOCOLS,
+    StepTestCommand,
+    StepTestConfig,
+    SysIdLogRecorder,
+    SysIdRos2Node,
+    generate_step_test_command,
+    load_sysid_csv,
+    total_protocol_duration_s,
+)
 
 __all__ = [
     "ANGLE_MAX_RAD",
@@ -66,6 +79,10 @@ __all__ = [
     "ROS2_AVAILABLE",
     "ROS2_POLICY_AVAILABLE",
     "ROS2_POLICY_TOPICS",
+    "ROS2_SYSID_AVAILABLE",
+    "ROS2_SYSID_TOPICS",
+    "SYSID_CSV_COLUMNS",
+    "SYSID_PROTOCOLS",
     "SENSOR_DATA_QOS_SPEC",
     "RangeScan32Frame",
     "StalenessWatchdog",
@@ -92,4 +109,11 @@ __all__ = [
     "build_ackermann_drive_stamped_dict",
     "decode_ros_depth_image",
     "decode_ros_image_rgb",
+    "StepTestConfig",
+    "StepTestCommand",
+    "SysIdLogRecorder",
+    "SysIdRos2Node",
+    "generate_step_test_command",
+    "load_sysid_csv",
+    "total_protocol_duration_s",
 ]
