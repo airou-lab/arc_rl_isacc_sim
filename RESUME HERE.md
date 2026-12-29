@@ -2,11 +2,11 @@
 
 ## Active Execution State
 - **MILESTONE**: M010: Indoor Sim-to-Real, AIROU Mini-City 3DGUT/NuRec Twin & KL-Anchored MARL
-- **Phase**: Phase 4: High-Res Multi-Height Mini-City Re-Capture Ready (v1 Twin + RHD Lane/Spawn Stack Committed)
-- **Task**: Promoted 3DGUT RHD lane extractor (extract_minicity_lanes.py) + DLSS/TAA-off --spawn_id GUI viewer (view_minicity_gui.py) with 167/167 CPU tests and 0 ruff errors; extracted 20 flat RHD lanes (31.87m) & 16 verified F1Tenth spawns (S00-S15) on v1 twin.
+- **Phase**: Phase 4: High-Res Multi-Height Mini-City Re-Capture Ready (v1 Twin + RHD Lane/Spawn Stack Pushed)
+- **Task**: Committed & pushed cffdceb (3DGUT RHD lane extractor arcproLab/mdp/minicity_skeleton.py + minicity_lanes.py + arcproLab/scripts/extract_minicity_lanes.py, DLSS/TAA-off --spawn_id GUI viewer arcproLab/scripts/view_minicity_gui.py, 167/167 pytest -m cpu, 0 ruff errors); extracted 20 flat RHD lanes (31.87m) & 16 verified F1Tenth spawns (S00-S15) on v1 twin; ran cs-cleanup C,D cache purge (3 [A] items confirmed false positives: DirectMARLEnv._get_states & autouse pytest fixtures).
 - **Next Todo**: Wait for user's new 3-height 1x (24mm, 4K landscape, locked AE/WB, fast shutter >=1/250s) Pixel 9 video(s) + optional tape-measure dimension, then rebuild max-quality 2160px-4K / 1M+ splat SH-3 3DGUT NuRec twin, run arcproLab/scripts/extract_minicity_lanes.py on v2, verify in arcproLab/scripts/view_minicity_gui.py --spawn_id <SXX> (DLSS/TAA off), and run extended KL-anchored MARL adaptation.
-- **Checkpoint Timestamp**: 2026-12-29T03:00:39.380186+00:00Z
-- **Git Commit**: 586631d26b4e957132414168c77ca9ab1ef3efd9
+- **Checkpoint Timestamp**: 2026-12-29T03:03:08.171462+00:00Z
+- **Git Commit**: cffdcebf89fb2d9c776a6dc93814c027acad51b8
 
 ## Persistent State Data Sources
 - **Turn Actions Database**: `.cs/cs_turns.db`
