@@ -1,7 +1,7 @@
 # ARCPro RL Development Roadmap
 
 **ClearSet Project Roadmap**  
-**Last Updated:** 2026-12-16  
+**Last Updated:** 2026-12-29  
 **Active Baseline:** `rollback/clean-baseline` (canonical state tracked in `RESUME HERE.md` and `.cs/cs_turns.db`)
 
 > **Strategic Rule:** Gate each major capability behind hard exit metrics so single-robot vision control, multi-agent coordination (MARL), scene rendering (3DGS), and generative weather augmentation (Cosmos) never compound debugging complexity simultaneously.
@@ -106,12 +106,15 @@
 ---
 
 ## Milestone M010: Indoor Sim-to-Real Hardening, Cosmos Transfer & Physical F1Tenth Deployment *(Phase 6 — ACTIVE; Spec: `.planning/phases/M010-SPEC.md`)*
-**Objective:** Harden policies against indoor ceilings/carpet/actuator latency, build the full Cosmos 10m depth/distillation and Jetson Orin ONNX/ROS 2 stack, and deploy onto physical F1Tenth hardware.
+**Objective:** Harden policies against indoor ceilings/carpet/actuator latency, build the custom indoor 3DGUT NuRec + Cosmos 10m depth/distillation + Jetson Orin ONNX/ROS 2 stack, and deploy onto physical F1Tenth hardware.
 
-- [x] **Phase 0: Opt-In Indoor Sim-to-Real DR (`ca991ab`), CPU Probe (`m010_indoor_probe.py`) & High-Fidelity Month-Scale Preset (`training_presets.py`)**
-  - Cut indoor ceiling braking collapse **`56.2% -> 0.0%`** (`agent_150000.pt`) and zeroed Actor map-telemetry slots 7 & 10 (`L2 = 0.00`).
+- [x] **Phase 0: Opt-In Indoor Sim-to-Real DR (`ca991ab`), 3D Indoor Mimic Hall & Slot-2 `pass_cmd` (`02684af`), CPU Probe (`m010_indoor_probe.py`) & High-Fidelity Month-Scale Preset (`training_presets.py`)**
+  - Cut indoor ceiling braking collapse **`56.2% -> 0.0%`** (`agent_150000.pt`), zeroed Actor map-telemetry slots 7 & 10 (`L2 = 0.00`), and replaced 2D sky noise with the physical 3D Indoor Mimic Hall (`indoor_mimic_env.py`) + odd-parity slot-2 `pass_cmd`.
 - [x] **Phase 1: Cosmos 10m Depth-Clipped Exporter (`cosmos_hdf5_to_mp4.py`) & Offline Equivariant Visual Distillation Trainer (`cosmos_visual_distill.py`)**
-- [x] **Phase 2: Jetson Orin ONNX/TensorRT Exporter (`export_actor_onnx.py`) & ROS 2 `AckermannDriveStamped` Controller (`policy_controller.py`, `ros2_policy_node.py`)**
-  - Live-verified `44.8 MB` opset-17 ONNX export on `agent_150000.pt` (`0.0` PyTorch parity, `0.0` equivariance err, `0.0` masked-slot leak).
-- [/] **Phase 3: High-Fidelity Month-Scale MARL Bake, Custom Filmed Indoor NuRec Twin, RTX PRO 6000 Cosmos-Transfer2.5 Distillation & Physical F1Tenth Track Validation**
+- [x] **Phase 2: Jetson Orin ONNX/TensorRT Exporter (`export_actor_onnx.py`), ROS 2 `AckermannDriveStamped` Controller (`policy_controller.py`, `ros2_policy_node.py`) & F1Tenth System-ID Tools (`sysid_step_logger.py`, `fit_sysid_physics.py`, `586631d`)**
+  - Live-verified `44.8 MB` opset-17 ONNX export on `agent_150000.pt` (`0.0` PyTorch parity, `0.0` equivariance err, `0.0` masked-slot leak) and pure-CPU synthetic plant recovery.
+- [/] **Phase 3: High-Fidelity Month-Scale MARL Bake, Custom Filmed Indoor 3DGUT NuRec Twin, RTX PRO 6000 Cosmos-Transfer2.5 Distillation & Physical F1Tenth Track Validation**
+  - Promoted generic pure-CPU Mini-City RHD lane & F1Tenth spawn extraction (`minicity_skeleton.py`, `minicity_lanes.py`, `extract_minicity_lanes.py`) and DLSS/TAA-off GUI viewer (`view_minicity_gui.py`, `cffdceb`); verified high-res `v1_hires_2560` twin (`2560px`, `1.11M` SH-3 splats, `29.78 dB` PSNR, `0.9219` SSIM, `124.65 MB` `.usdz`, `15` RHD lanes, `16` verified spawns `S00`–`S15`). Awaiting 3-height 1x `24mm` 4K video capture for max-quality `v2` rebuild & extended KL-anchored adaptation.
+- [ ] **Phase 4 (RTX PRO 6000 96 GB — Future Upgrade): Hybrid `facebookresearch/memor` + COLMAP BA + 3DGUT Reconstruction & 3D PhysX Bridge/Building Colliders**
+  - Use MeMoR `GeometryDecoder` (dense metric pointmaps aligned to COLMAP BA poses) to seed featureless walls/buildings/ramps in `3DGUT`, generate true 3D PhysX collision meshes for the eastern overpass bridge & miniature buildings (upgrading beyond flat `Z=0` `track_collision_flat_indoor.usda`), and cross-check 3D semantics/scale via `GroundingDecoder`.
 

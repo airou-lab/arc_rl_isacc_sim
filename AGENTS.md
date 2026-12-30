@@ -27,6 +27,11 @@
   - `./start_tmux_training.sh` (auto-resumes latest checkpoint on active branch in tmux `training`; `--fresh` for Step 0).
   - High-fidelity month-scale MARL training: `/home/arika/IsaacLab/isaaclab.sh -p arcproLab/scripts/train_marl.py --headless --enable_cameras --num_envs 16 --num_agents 3 --marl_stage 3 --unarbitrated_prob 0.35 --high_fidelity --resume <ckpt.pt>`
   - `./debug.sh --sector <1..5>` (headed GUI evaluation; needs ~2.3 GB free VRAM).
+- **Mini-City 3DGUT lane/spawn extraction & DLSS/TAA-off GUI inspection:**
+  ```bash
+  logs/nurec_recon/.venv_recon/bin/python arcproLab/scripts/extract_minicity_lanes.py --work_dir <recon_dir> --use_3dgut --max_spawns 16
+  /home/arika/IsaacLab/isaaclab.sh -p arcproLab/scripts/view_minicity_gui.py --usdz <twin.usdz> --lanes_json <lanes.json> --spawn_id S00
+  ```
 - **Fast code search:** Use `rg` (respects root `.ignore`, excluding `venv/`, `archive/`, `logs/`, `runs/`, `openStreetUSD/`, `arcpro-rl-course/`, `.cs/`, and binary assets).
 
 ## Canonical Context & State
